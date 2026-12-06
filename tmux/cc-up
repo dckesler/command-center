@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# cc-up — bring the whole Command Center up from nothing, in one command.
+#
+#   cc-up [--no-attach]
+#
+# Starts the tmux server if it is not running, then:
+#   1. session "0" (shown as COMMAND CENTER, tab 0), window "Central":
+#        top left   the dashboard TUI (bun start)
+#        top right  the central manager agent (the TUI's `cc-central ensure` fills this pane)
+#        bottom     a short shell strip for your own use
+#   2. the REVIEWS and QA hubs (tabs 1 and 2) via `cc-hub ensure all`
+#   3. attaches (or switches the client when already inside tmux)
+#
+# Idempotent: an existing session "0" is left alone; hubs only get what is missing.
+# For a layout with every project and task tab restored, use `cc-restore` instead.
+set -euo pipefail
+
+ATTACH=1
+[ "${1:-}" = "--no-attach" ] && ATTACH=0
+
+REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/.." && pwd)"
+SESSION="0"            # cc-session pins the session named "0" at tab 0 / COMMAND CENTER
+WINDOW="Central"
+CENTRAL_DIR="${CC_CENTRAL_DIR:-${CC_CONFIG_DIR:-$HOME/.config/command-center}/central}"
+STRIP_ROWS=3
+
+for bin in tmux bun jq; do
+  command -v "$bin" >/dev/null 2>&1 || { echo "cc-up: $bin not found" >&2; exit 1; }
+done
+
+find_bin() { # find_bin <name> <repo-relative fallback>
+  if command -v "$1" >/dev/null 2>&1; then command -v "$1"
+  elif [ -x "$HOME/.local/bin/$1" ]; then printf '%s' "$HOME/.local/bin/$1"
+  elif [ -x "$REPO/$2" ]; then printf '%s' "$REPO/$2"
+  else return 1; fi
+}
+CC_HUB="$(find_bin cc-hub skills/cc-hub/cc-hub)" || { echo "cc-up: cc-hub not found" >&2; exit 1; }
+
+mkdir -p "$CENTRAL_DIR"
+
+# --- 1. Command Center session ------------------------------------------------
+if tmux has-session -t "=$SESSION" 2>/dev/null; then
+  echo "cc-up: session $SESSION already running — leaving it alone"
+else
+  # new-session -d starts the server (and sources ~/.tmux.conf) when needed.
+  tmux new-session -d -s "$SESSION" -n "$WINDOW" -c "$REPO"
+  tui="$(tmux display-message -p -t "=$SESSION:$WINDOW.0" '#{pane_id}')"
+  # right: shell pane in the central's directory — cc-central ensure turns it into the agent
+  tmux split-window -h -l 50% -d -t "$tui" -c "$CENTRAL_DIR"
+  # bottom: full-width strip for your own terminals
+  tmux split-window -v -f -l "$STRIP_ROWS" -d -t "$tui" -c "$REPO"
+  tmux send-keys -t "$tui" "clear && bun start" Enter
+  echo "cc-up: created session $SESSION (TUI starting)"
+fi
+
+# --- 2. hubs (REVIEWS, QA) ----------------------------------------------------
+"$CC_HUB" ensure all
+
+# --- 3. attach ----------------------------------------------------------------
+tmux select-window -t "=$SESSION:$WINDOW" 2>/dev/null || true
+[ "$ATTACH" = 1 ] || exit 0
+if [ -n "${TMUX:-}" ]; then
+  tmux switch-client -t "=$SESSION"
+else
+  exec tmux attach-session -t "=$SESSION"
+fi

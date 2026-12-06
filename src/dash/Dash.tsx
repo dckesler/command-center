@@ -22,7 +22,7 @@ const C = {
   selectedBg: "#1f2937",
 }
 
-const STATUS_COLORS: Record<string, string> = { active: C.green, paused: C.yellow, done: C.dim, unknown: C.gray }
+const STATUS_COLORS: Record<string, string> = { active: C.green, paused: C.yellow, done: C.dim, archived: C.dim, unknown: C.gray }
 const AGENT_COLORS: Record<string, string> = { working: C.yellow, attention: C.red, idle: C.green, start: C.gray, ended: C.dim }
 const SEVERITY_COLORS: Record<string, string> = { info: C.gray, warn: C.yellow, attention: C.red }
 
@@ -259,6 +259,14 @@ export function Dash({ source }: { source: DashSource }) {
     <text key="title">
       <span fg={C.key}>{project.name}</span>
       <span fg={brief ? STATUS_COLORS[brief.status] : C.red}>{`  ${brief ? brief.status : "no PROJECT.md"}`}</span>
+      {brief && brief.plan !== "none" && (
+        <>
+          <span fg={C.dim}>{"  plan "}</span>
+          <span fg={brief.plan === "approved" ? C.green : brief.plan === "draft" ? C.gray : C.red}>
+            {brief.plan === "approved" ? `approved${brief.planApproved ? ` ${brief.planApproved}` : ""}` : brief.plan === "revision" ? "revision pending" : brief.plan}
+          </span>
+        </>
+      )}
       <span fg={C.dim}>{brief?.updated ? `  updated ${brief.updated}` : ""}</span>
       {epic && (
         <>

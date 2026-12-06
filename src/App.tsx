@@ -4,7 +4,7 @@ import { Cloud } from "./components/Cloud.tsx"
 import { CloudPrompt } from "./components/CloudPrompt.tsx"
 import { Grok } from "./components/Grok.tsx"
 import { Tickets } from "./components/Tickets.tsx"
-import { Chat } from "./components/Chat.tsx"
+import { Chat, type ChatHandle } from "./components/Chat.tsx"
 import { CentralFeed } from "./components/CentralFeed.tsx"
 import { Dashboard } from "./components/Dashboard.tsx"
 import { Reviews } from "./components/Reviews.tsx"
@@ -59,10 +59,13 @@ import {
 } from "./agents/events.ts"
 import {
   createProject,
+  isProjectFinished,
   listProjects,
   listProjectTasks,
+  projectNeeds,
   readProjectReportEntries,
   setProjectEpic,
+  setProjectPlanState,
   type Project,
   type ProjectReport,
   type ProjectTask,
@@ -77,7 +80,7 @@ import {
 import { collect } from "./data/collect.ts"
 import { closeGrokRun, listGrokBots, listGrokRuns, pullGrokReports, startGrokRun, type GrokBot, type GrokRun } from "./data/grok.ts"
 import { run } from "./data/exec.ts"
-import { approveMr, getMrByIid, getMrExtras, gitlabUsername, parseMrRef, remoteProjectPath } from "./data/gitlab.ts"
+import { approveMr, findOpenMrForTicket, getMrByIid, getMrExtras, gitlabUsername, parseMrRef, remoteProjectPath } from "./data/gitlab.ts"
 import {
   applyTransition,
   getAssignedTickets,
@@ -90,7 +93,9 @@ import {
 import { parseRepoMap } from "./data/repos.ts"
 import {
   createTicketPrompt,
+  ensureHubs,
   flagTmux,
+  hubSession,
   jumpToWindow,
   launchWork,
   windowForDir,
@@ -101,9 +106,9 @@ import {
 } from "./data/tmux.ts"
 import { deleteBranch, depsReviewIid, removeWorktree } from "./data/worktrees.ts"
 import { planWrapUp, runCleanup, runWrapUp } from "./data/wrapup.ts"
-import { discardMail, isMailStuck, kickMail, peekMail, readPendingMail, type PendingMail } from "./data/mail.ts"
+import { discardMail, isMailStuck, kickMail, peekMail, readPendingMail, sendMail, type PendingMail } from "./data/mail.ts"
 import { centralMode, ensureCentral, focusCentral, readCentral, type CentralSnapshot } from "./data/central.ts"
-import { statePath } from "./config.ts"
+import { config, statePath } from "./config.ts"
 import { watch, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -210,6 +215,13 @@ export function App() {
   const [pendingMail, setPendingMail] = useState<Map<string, PendingMail>>(new Map())
   const [projectsLoading, setProjectsLoading] = useState(true)
   const [selectedProject, setSelectedProject] = useState(0)
+  /** projects tab: include done / all-steps-checked projects (hidden by default) */
+  const [showFinishedProjects, setShowFinishedProjects] = useState(false)
+  const visibleProjects = useMemo(
+    () => (showFinishedProjects ? projects : projects.filter((p) => !isProjectFinished(p))),
+    [projects, showFinishedProjects],
+  )
+  const hiddenProjectCount = projects.length - visibleProjects.length
   /** new-project name prompt */
   const [projectPrompt, setProjectPrompt] = useState(false)
   /** expanded project view (enter on the projects tab) */
@@ -259,7 +271,10 @@ export function App() {
   const [reviewPrompt, setReviewPrompt] = useState<{ repo: string } | null>(null)
   /** chat view: whether the message input owns the keyboard */
   const [chatFocused, setChatFocused] = useState(false)
+  /** tmux central feed: lines scrolled up from the bottom */
   const [chatScroll, setChatScroll] = useState(0)
+  /** the chat pane on screen (central chat or the tab's agent drawer), for scroll keys */
+  const chatPane = useRef<ChatHandle | null>(null)
   /** per-tab agent chat drawer (tabs other than central) */
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerFocused, setDrawerFocused] = useState(false)
@@ -284,6 +299,10 @@ export function App() {
       ensureCentral().then((result) => {
         if (!result.message.startsWith("running")) setMessage({ text: result.message, ok: result.ok })
         refreshCentral()
+      })
+      // The review and QA hubs (tabs 1 and 2) open with Command Center.
+      ensureHubs().then((result) => {
+        if (!result.ok) setMessage({ text: result.message, ok: false })
       })
     } else {
       refreshCentral()
@@ -610,7 +629,7 @@ export function App() {
             setModal(null)
             if (i !== 0) return
             setBusy(`opening dependency review for !${depsIid}…`)
-            targetSession()
+            hubSession("review")
               .then((session) => runMkpanes([row.repo, "--deps", depsIid], session))
               .then((result) =>
                 finishAction({
@@ -634,7 +653,7 @@ export function App() {
           setModal(null)
           if (i !== 0) return
           setBusy(`${kind === "dev" ? "resuming" : `opening ${kind} for`} ${row.branch}…`)
-          targetSession()
+          ;(kind === "dev" ? targetSession() : hubSession(kind))
             .then((session) => launchWork(row.repo, row.branch, session, extra))
             .then((result) =>
               finishAction({
@@ -946,6 +965,71 @@ export function App() {
     [epicPrompt, projectDetail, loadProjectDetail],
   )
 
+  /** `a` on a project: approve a proposed plan / pending revision — flips the Plan line and tells the central agent. */
+  const approvePlan = useCallback(
+    (project: Project) => {
+      const state = project.brief?.plan ?? "none"
+      if (state !== "proposed" && state !== "revision") {
+        setMessage({ text: `${project.name}: plan is ${state} — nothing waiting for approval`, ok: false })
+        return
+      }
+      const what = state === "revision" ? "plan revision" : "plan"
+      setModal({
+        title: `Approve ${what} for ${project.name}?`,
+        body: [
+          `PROJECT.md → **Plan:** approved ${new Date().toISOString().slice(0, 10)}`,
+          "The central agent is told and starts (or resumes) the plan's steps on its own.",
+          "Read ## Plan first (t opens PROJECT.md) if you have not.",
+        ],
+        options: [{ label: "Approve" }, { label: "Cancel" }],
+        selected: 0,
+        onPick: (i) => {
+          setModal(null)
+          if (i !== 0) return
+          const result = setProjectPlanState(project.path, "approved")
+          setMessage({ text: result.message, ok: result.ok })
+          if (!result.ok) return
+          const target = project.tmuxWindow ? { window: project.tmuxWindow } : { dir: project.path }
+          void sendMail(
+            target,
+            `${what} approved from the TUI by ${config().user.name}. PROJECT.md already says **Plan:** approved — log it and start (or continue) the plan's steps now; no further confirmation is needed.`,
+            { from: "command center", severity: "info" },
+          )
+          listProjects().then((fresh) => {
+            setProjects(fresh)
+            const updated = fresh.find((p) => p.name === project.name)
+            if (updated && projectDetail?.name === project.name) loadProjectDetail(updated, true)
+          })
+        },
+      })
+    },
+    [projectDetail, loadProjectDetail],
+  )
+
+  /** `w` on the projects tab: every gate waiting on the user, across projects; pick one to jump to it. */
+  const showNeedsQueue = useCallback(() => {
+    const waiting = projects.filter((p) => projectNeeds(p).length > 0)
+    if (waiting.length === 0) {
+      setMessage({ text: "nothing is waiting on you — every project is running or done", ok: true })
+      return
+    }
+    setModal({
+      title: `Waiting on ${config().user.name} (${waiting.reduce((n, p) => n + projectNeeds(p).length, 0)})`,
+      body: waiting.flatMap((p) => projectNeeds(p).map((q) => `${p.name}: ${q}`)),
+      options: [...waiting.map((p) => ({ label: `${p.name} — ${projectNeeds(p).length} item${projectNeeds(p).length === 1 ? "" : "s"}` })), { label: "Close" }],
+      selected: 0,
+      onPick: (i) => {
+        setModal(null)
+        const project = waiting[i]
+        if (!project) return
+        setShowFinishedProjects((v) => v || isProjectFinished(project))
+        const idx = visibleProjects.findIndex((p) => p.name === project.name)
+        if (idx >= 0) setSelectedProject(idx)
+        openProjectDetail(project)
+      },
+    })
+  }, [projects, visibleProjects, openProjectDetail])
+
   const submitNewProject = useCallback(
     (answers: ProjectAnswers) => {
       setProjectPrompt(false)
@@ -1016,14 +1100,20 @@ export function App() {
       const ref = parseMrRef(input)
       if (!ref) {
         setBusy(`opening code review for ${input} in ${repo}…`)
-        targetSession()
-          .then((session) => runMkpanes([repo, "-w", input, "-t", input, "--review"], session))
-          .then((result) =>
-            finishAction({
-              ...result,
-              message: result.ok ? `Code Review ${input} window opened` : result.message,
-            }),
-          )
+        ;(async () => {
+          // A ticket key whose MR lives on a differently named branch: review
+          // that branch, keep the key as the reference.
+          const repoPath = parseRepoMap().find((r) => r.alias === repo)?.path
+          const key = input.match(/^[A-Z][A-Z0-9]+-\d+$/)?.[0] ?? null
+          const mr = key && repoPath ? await findOpenMrForTicket(repoPath, key) : null
+          const branch = mr && mr.sourceBranch !== input ? mr.sourceBranch : input
+          const session = await hubSession("review")
+          const result = await runMkpanes([repo, "-w", branch, "-t", input, "--review"], session)
+          return {
+            ...result,
+            message: result.ok ? `Code Review ${input} window opened${branch !== input ? ` on ${branch} (!${mr!.iid})` : ""}` : result.message,
+          }
+        })().then(finishAction, (err: unknown) => finishAction({ ok: false, message: String(err) }))
         return
       }
       setBusy(`looking up !${ref.iid}…`)
@@ -1046,7 +1136,7 @@ export function App() {
         const label = key ?? `!${mr.iid}`
         const promptFile = join(tmpdir(), `cc-review-${repo}-${mr.iid}.txt`)
         writeFileSync(promptFile, `/review-ticket ${mr.webUrl}\n`)
-        const session = await targetSession()
+        const session = await hubSession("review")
         const result = await runMkpanes([repo, "-w", mr.sourceBranch, "-t", label, "--review", "--prompt-file", promptFile], session)
         return {
           ...result,
@@ -1241,7 +1331,7 @@ export function App() {
       const repo = qaPrompt.repo
       setQaPrompt(null)
       setBusy(`opening QA for ${ticket} in ${repo}…`)
-      targetSession()
+      hubSession("qa")
         .then((session) => runMkpanes([repo, "-w", ticket, "--qa"], session))
         .then((result) =>
           finishAction({
@@ -1313,13 +1403,19 @@ export function App() {
       }
       return
     }
-    if (view === "central" && chatFocused && !modal) {
-      if (key.name === "escape") setChatFocused(false)
+    // A chat pane pages with PgUp/PgDn whether or not its input is focused.
+    if (chatPane.current && (key.name === "pageup" || key.name === "pagedown")) {
+      chatPane.current.scrollPages(key.name === "pageup" ? 1 : -1)
       return
     }
-    // While the tab's agent drawer input is focused it owns all keys.
-    if (drawerVisible && drawerFocused) {
-      if (key.name === "escape") setDrawerFocused(false)
+    // A focused chat input owns all keys; the arrows it has no use for scroll the text.
+    if ((view === "central" && chatFocused && !modal) || (drawerVisible && drawerFocused)) {
+      if (key.name === "escape") {
+        if (view === "central") setChatFocused(false)
+        else setDrawerFocused(false)
+      }
+      if (key.name === "up") chatPane.current?.scrollLines(1)
+      if (key.name === "down") chatPane.current?.scrollLines(-1)
       return
     }
     if (busy) return
@@ -1457,8 +1553,8 @@ export function App() {
     if (view === "central") {
       // Focused chat is handled earlier; here the input is unfocused.
       if (key.name === "i" || key.name === "return" || key.name === "a") setChatFocused(true)
-      if (key.name === "j" || key.name === "down") setChatScroll((s) => Math.max(0, s - 1))
-      if (key.name === "k" || key.name === "up") setChatScroll((s) => s + 1)
+      if (key.name === "j" || key.name === "down") chatPane.current?.scrollLines(-1)
+      if (key.name === "k" || key.name === "up") chatPane.current?.scrollLines(1)
       if (key.name === "n") {
         setModal({
           title: "Start a new central conversation? The current one is discarded.",
@@ -1681,6 +1777,8 @@ export function App() {
         }
       }
       if (key.name === "e") setEpicPrompt(detailProject)
+      if (key.name === "a") approvePlan(detailProject)
+      if (key.name === "w") showNeedsQueue()
       if (key.name === "t") {
         const url = projectDetail.epic?.ticket?.url
         if (url) run("open", [url])
@@ -1693,13 +1791,19 @@ export function App() {
     }
 
     if (view === "projects") {
-      const project = projects[selectedProject]
+      const project = visibleProjects[selectedProject]
       if (key.name === "j" || key.name === "down") {
-        setSelectedProject((s) => Math.min(s + 1, Math.max(0, projects.length - 1)))
+        setSelectedProject((s) => Math.min(s + 1, Math.max(0, visibleProjects.length - 1)))
       }
       if (key.name === "k" || key.name === "up") {
         setSelectedProject((s) => Math.max(s - 1, 0))
       }
+      if (key.name === "v") {
+        setShowFinishedProjects((v) => !v)
+        setSelectedProject(0)
+      }
+      if (key.name === "a" && project) approvePlan(project)
+      if (key.name === "w") showNeedsQueue()
       if (key.name === "return" && project) openProjectDetail(project)
       if (key.name === "s" && project) openProject(project)
       if (key.name === "e" && project) setEpicPrompt(project)
@@ -1779,7 +1883,7 @@ export function App() {
           : ""
   const tabBar: { key: string; view: View; count: number | null; long: string; short: string }[] = [
     { key: "1", view: "central", count: null, long: "central", short: "central" },
-    { key: "2", view: "projects", count: projects.length, long: "projects", short: "proj" },
+    { key: "2", view: "projects", count: visibleProjects.length, long: "projects", short: "proj" },
     { key: "3", view: "review", count: reviewRows.length, long: "review", short: "rev" },
     { key: "4", view: "worktrees", count: workRows.length, long: "worktrees", short: "wt" },
     { key: "5", view: "qa", count: qaRows.length, long: "qa", short: "qa" },
@@ -1942,7 +2046,8 @@ export function App() {
           />
         ) : view === "projects" ? (
           <Projects
-            projects={projects}
+            projects={visibleProjects}
+            hiddenCount={hiddenProjectCount}
             selected={selectedProject}
             loading={projectsLoading}
             width={width - 2}
@@ -1956,7 +2061,7 @@ export function App() {
             title="Central agent"
             emptyHint="central manager agent — it directs the tab specialists and receives their reports. Type a message and press enter."
             focused={chatFocused}
-            scroll={chatScroll}
+            handle={chatPane}
             width={width - 2}
             height={height - 4}
           />
@@ -2019,7 +2124,7 @@ export function App() {
             title={`${view} agent`}
             emptyHint={`${view} specialist — ask about or act on this tab. Type a message and press enter.`}
             focused={drawerFocused}
-            scroll={0}
+            handle={chatPane}
             width={width - 2}
             height={drawerHeight}
           />
@@ -2034,7 +2139,7 @@ export function App() {
           ) : (
             <span fg="#6b7280">
               {hint(drawerVisible && drawerFocused
-                ? "enter send   esc table keys   ; close agent chat"
+                ? "enter send   ↑/↓ PgUp/PgDn scroll   esc table keys   ; close agent chat"
                 : projectPrompt
                 ? "enter next step (empty skips optional ones)   esc cancel"
                 : mkpanesPrompt || epicPrompt || qaPrompt || reviewPrompt || cloudPrompt
@@ -2053,8 +2158,8 @@ export function App() {
                         ? "tab views   enter/i go to the agent's pane   j/k scroll   g latest   r refresh   ctrl+c quit"
                       : view === "central"
                         ? chatFocused
-                          ? "enter send   esc unfocus input"
-                          : "tab views   i focus input   j/k scroll   n new conversation   ctrl+c quit"
+                          ? "enter send   ↑/↓ PgUp/PgDn scroll   esc unfocus input"
+                          : "tab views   i focus input   j/k PgUp/PgDn scroll   n new conversation   ctrl+c quit"
                       : view === "email"
                         ? "tab views   j/k move   o/enter open in Outlook   h show/hide filtered   ; agent   r refresh   ctrl+c quit"
                       : view === "calendar"
@@ -2068,9 +2173,9 @@ export function App() {
                         : view === "epics"
                           ? "tab views   j/k move   enter open epic   n new ticket   f finalize   c status   t open epic   ; agent   r refresh   ctrl+c quit"
                         : view === "projects" && projectDetail
-                          ? "esc back   j/k move   enter/s jump to tab   e epic   t open epic/ticket   m open MR   b PROJECT.md   o folder   ; agent   r refresh   ctrl+c quit"
+                          ? "esc back   j/k move   enter/s jump to tab   a approve plan   w waiting on me   e epic   t open epic/ticket   m open MR   b PROJECT.md   o folder   ; agent   r refresh   ctrl+c quit"
                         : view === "projects"
-                          ? "tab views   j/k move   enter details   s open or resume   e epic   n new project   o open folder   t open PROJECT.md   ; agent   r refresh   ctrl+c quit"
+                          ? `tab views   j/k move   enter details   s open or resume   a approve plan   w waiting on me   e epic   n new project   v ${showFinishedProjects ? "hide" : "show"} done   o folder   t PROJECT.md   ; agent   r refresh   ctrl+c quit`
                           : view === "review"
                             ? "tab views   j/k move   enter details   n new review   s open/jump   a approve MR   c status   x cleanup   ; agent   r refresh   o/t open   ctrl+c quit"
                           : view === "qa"

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react"
 import { SyntaxStyle, type InputRenderable } from "@opentui/core"
 import { getStore, subscribeAgents, type ChatItem } from "../agents/stores.ts"
 import { formatClock } from "../data/inbox.ts"
@@ -102,13 +102,22 @@ function colorFor(role: ChatItem["role"], accent?: ChatItem["accent"]): string {
   return C.value
 }
 
+/** Lines moved per mouse-wheel event. */
+const WHEEL_LINES = 3
+
+/** Scroll control for a chat pane; App's key handler drives it. Positive = towards older lines. */
+export interface ChatHandle {
+  scrollLines(lines: number): void
+  scrollPages(pages: number): void
+}
+
 /** Chat pane bound to one hub agent. Used full-screen (central) and as a drawer. */
 export function Chat({
   agentId,
   title,
   emptyHint,
   focused,
-  scroll,
+  handle,
   width,
   height,
 }: {
@@ -116,8 +125,7 @@ export function Chat({
   title: string
   emptyHint: string
   focused: boolean
-  /** lines scrolled up from the bottom (0 = pinned to latest) */
-  scroll: number
+  handle?: Ref<ChatHandle>
   width: number
   height: number
 }) {
@@ -169,15 +177,43 @@ export function Chat({
     all.push({ text: `${SPINNER_FRAMES[spin % SPINNER_FRAMES.length]} working…`, color: C.yellow })
   }
 
+  // Scroll position: null follows the latest line; a number is the index of
+  // the first visible line, so output that arrives while reading older text
+  // doesn't move the view.
+  const [top, setTop] = useState<number | null>(null)
   const bodyHeight = Math.max(1, height - 3)
-  const maxScroll = Math.max(0, all.length - bodyHeight)
-  const offset = Math.min(scroll, maxScroll)
-  const start = Math.max(0, all.length - bodyHeight - offset)
+  const maxTop = Math.max(0, all.length - bodyHeight)
+  // Reaching the bottom (by scrolling, or the text shrinking) follows again.
+  if (top !== null && top >= maxTop) setTop(null)
+  const start = top === null ? maxTop : Math.min(top, maxTop)
   const visible = all.slice(start, start + bodyHeight)
+  const below = maxTop - start
+
+  const metrics = useRef({ maxTop, page: 1 })
+  metrics.current = { maxTop, page: Math.max(1, bodyHeight - 1) }
+  const scrollLines = useCallback((lines: number) => {
+    setTop((prev) => {
+      const { maxTop } = metrics.current
+      const next = Math.max(0, (prev ?? maxTop) - lines)
+      return next >= maxTop ? null : next
+    })
+  }, [])
+  useImperativeHandle(
+    handle,
+    () => ({ scrollLines, scrollPages: (pages) => scrollLines(pages * metrics.current.page) }),
+    [scrollLines],
+  )
 
   return (
     <box flexDirection="column">
-      <box flexDirection="column" height={bodyHeight}>
+      <box
+        flexDirection="column"
+        height={bodyHeight}
+        onMouseScroll={(event) => {
+          if (event.scroll?.direction === "up") scrollLines(WHEEL_LINES)
+          else if (event.scroll?.direction === "down") scrollLines(-WHEEL_LINES)
+        }}
+      >
         {visible.length === 0 ? (
           <text fg={C.dim}>{emptyHint}</text>
         ) : (
@@ -189,7 +225,7 @@ export function Chat({
         )}
       </box>
       <box
-        title={`${store.busy ? `${title} (working)` : title}${badge}`}
+        title={`${store.busy ? `${title} (working)` : title}${badge}${below ? `   ↑${below}` : ""}`}
         border
         borderColor={focused ? C.header : C.dim}
         height={3}
@@ -198,7 +234,7 @@ export function Chat({
           key={`${agentId}-${inputGen}`}
           ref={inputRef}
           value={store.draft}
-          placeholder={focused ? "Message… (/skill args, /skills to list, esc to unfocus)" : "press i to focus"}
+          placeholder={focused ? "Message… (/skill args, /skills to list, esc to unfocus)" : "press i to focus   PgUp/PgDn scroll"}
           focused={focused}
           onInput={(value: string) => {
             draft.current = value
@@ -211,6 +247,7 @@ export function Chat({
             draft.current = ""
             getStore(agentId).draft = ""
             setInputGen((g) => g + 1)
+            setTop(null)
             sendUser(agentId, text)
           }}
         />
