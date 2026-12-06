@@ -4,7 +4,7 @@ import { Cloud } from "./components/Cloud.tsx"
 import { CloudPrompt } from "./components/CloudPrompt.tsx"
 import { Grok } from "./components/Grok.tsx"
 import { Tickets } from "./components/Tickets.tsx"
-import { Chat } from "./components/Chat.tsx"
+import { Chat, type ChatHandle } from "./components/Chat.tsx"
 import { CentralFeed } from "./components/CentralFeed.tsx"
 import { Dashboard } from "./components/Dashboard.tsx"
 import { Reviews } from "./components/Reviews.tsx"
@@ -271,7 +271,10 @@ export function App() {
   const [reviewPrompt, setReviewPrompt] = useState<{ repo: string } | null>(null)
   /** chat view: whether the message input owns the keyboard */
   const [chatFocused, setChatFocused] = useState(false)
+  /** tmux central feed: lines scrolled up from the bottom */
   const [chatScroll, setChatScroll] = useState(0)
+  /** the chat pane on screen (central chat or the tab's agent drawer), for scroll keys */
+  const chatPane = useRef<ChatHandle | null>(null)
   /** per-tab agent chat drawer (tabs other than central) */
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerFocused, setDrawerFocused] = useState(false)
@@ -1400,13 +1403,19 @@ export function App() {
       }
       return
     }
-    if (view === "central" && chatFocused && !modal) {
-      if (key.name === "escape") setChatFocused(false)
+    // A chat pane pages with PgUp/PgDn whether or not its input is focused.
+    if (chatPane.current && (key.name === "pageup" || key.name === "pagedown")) {
+      chatPane.current.scrollPages(key.name === "pageup" ? 1 : -1)
       return
     }
-    // While the tab's agent drawer input is focused it owns all keys.
-    if (drawerVisible && drawerFocused) {
-      if (key.name === "escape") setDrawerFocused(false)
+    // A focused chat input owns all keys; the arrows it has no use for scroll the text.
+    if ((view === "central" && chatFocused && !modal) || (drawerVisible && drawerFocused)) {
+      if (key.name === "escape") {
+        if (view === "central") setChatFocused(false)
+        else setDrawerFocused(false)
+      }
+      if (key.name === "up") chatPane.current?.scrollLines(1)
+      if (key.name === "down") chatPane.current?.scrollLines(-1)
       return
     }
     if (busy) return
@@ -1544,8 +1553,8 @@ export function App() {
     if (view === "central") {
       // Focused chat is handled earlier; here the input is unfocused.
       if (key.name === "i" || key.name === "return" || key.name === "a") setChatFocused(true)
-      if (key.name === "j" || key.name === "down") setChatScroll((s) => Math.max(0, s - 1))
-      if (key.name === "k" || key.name === "up") setChatScroll((s) => s + 1)
+      if (key.name === "j" || key.name === "down") chatPane.current?.scrollLines(-1)
+      if (key.name === "k" || key.name === "up") chatPane.current?.scrollLines(1)
       if (key.name === "n") {
         setModal({
           title: "Start a new central conversation? The current one is discarded.",
@@ -2052,7 +2061,7 @@ export function App() {
             title="Central agent"
             emptyHint="central manager agent — it directs the tab specialists and receives their reports. Type a message and press enter."
             focused={chatFocused}
-            scroll={chatScroll}
+            handle={chatPane}
             width={width - 2}
             height={height - 4}
           />
@@ -2115,7 +2124,7 @@ export function App() {
             title={`${view} agent`}
             emptyHint={`${view} specialist — ask about or act on this tab. Type a message and press enter.`}
             focused={drawerFocused}
-            scroll={0}
+            handle={chatPane}
             width={width - 2}
             height={drawerHeight}
           />
@@ -2130,7 +2139,7 @@ export function App() {
           ) : (
             <span fg="#6b7280">
               {hint(drawerVisible && drawerFocused
-                ? "enter send   esc table keys   ; close agent chat"
+                ? "enter send   ↑/↓ PgUp/PgDn scroll   esc table keys   ; close agent chat"
                 : projectPrompt
                 ? "enter next step (empty skips optional ones)   esc cancel"
                 : mkpanesPrompt || epicPrompt || qaPrompt || reviewPrompt || cloudPrompt
@@ -2149,8 +2158,8 @@ export function App() {
                         ? "tab views   enter/i go to the agent's pane   j/k scroll   g latest   r refresh   ctrl+c quit"
                       : view === "central"
                         ? chatFocused
-                          ? "enter send   esc unfocus input"
-                          : "tab views   i focus input   j/k scroll   n new conversation   ctrl+c quit"
+                          ? "enter send   ↑/↓ PgUp/PgDn scroll   esc unfocus input"
+                          : "tab views   i focus input   j/k PgUp/PgDn scroll   n new conversation   ctrl+c quit"
                       : view === "email"
                         ? "tab views   j/k move   o/enter open in Outlook   h show/hide filtered   ; agent   r refresh   ctrl+c quit"
                       : view === "calendar"
