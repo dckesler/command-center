@@ -105,7 +105,7 @@ Read `AGENTS.md` / `CLAUDE.md` and `package.json` scripts, and run what CI runs,
 1. `nvm use`, then a lockfile install (`npm ci` / `pnpm install --frozen-lockfile` / `yarn install --frozen-lockfile`). Use whichever lockfile the repo has.
 2. Typecheck, lint, unit tests, and build for the affected workspaces.
 
-Record pass or fail for each command. If something fails, check whether it also fails on `origin/<target_branch>` (in a scratch `git worktree add` under `$TMPDIR`, removed afterwards). Only failures introduced by the upgrade count against it. Also check the MR's pipeline: `glab ci status -b <source_branch>`.
+Record pass or fail for each command. If something fails, check whether it also fails on `origin/<target_branch>` (in a scratch `git worktree add` under `$TMPDIR`, removed afterwards). Only failures introduced by the upgrade count against it. Also check the MR's pipeline: `cc-mr status '!<iid>'` (the `ci=` field; its SHA must match `sha=`).
 
 ### Step 5: Verdict
 
@@ -188,7 +188,7 @@ Skip when no fixes were pushed on the Renovate branch.
 
 ```bash
 ME=$(glab api user | jq -r .username)
-glab api "projects/:id/merge_requests/<iid>/approvals" | jq -r --arg me "$ME" '[.approved_by[].user.username | select(. != $me)] | join(", ")'
+cc-mr status '!<iid>' --json | jq -r --arg me "$ME" '[.approvals.by[] | select(. != $me)] | join(", ")'
 ```
 
 If nobody other than Daniel has approved, tell him, report `"!<iid> <package>: waiting on another dev MR approval after fixes"`, and wait. Do not request review yourself.
@@ -237,7 +237,7 @@ When Daniel says **wrap up** in this deps review session:
 
 From the review worktree directory:
 
-1. **Merge the MR** — follow `wrap-up` skill Step 6 (`glab mr merge <iid> --yes` + poll until `merged`).
+1. **Merge the MR** — follow `wrap-up` skill Step 6 (`glab mr merge <iid> --yes` + `cc-mr wait-merge '!<iid>' --timeout 2m` until `merged`).
 2. **Transition Jira ticket to Done** — `getTransitionsForJiraIssue`, transition to `Done` / `Closed` / closest done category.
 3. **Remove review worktree** — main repo path from `git worktree list`; `git -C <main> worktree remove --force <review-worktree-path>`. Do not delete the remote Renovate branch manually; merge handles it.
 4. **Close tmux window** — find pane by worktree path per `wrap-up` skill Step 3; `tmux kill-window` if exactly one match.

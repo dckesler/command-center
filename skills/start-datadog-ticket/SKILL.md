@@ -55,7 +55,7 @@ Check where you are: `git rev-parse --abbrev-ref HEAD 2>/dev/null`.
 3. Find the branch. It's the bot's branch, which is longer than the key (e.g. `LW-18050-instance-drawer-invalid-id`). From the repo's main checkout (the `DIR` for that alias in `mkpanes`):
 
    ```bash
-   glab mr view <iid> -F json | jq -r '.source_branch, .state, .draft'
+   cc-mr status '!<iid>' --json | jq -r '.sourceBranch, .state, .draft'
    ```
 
    If the MR is merged or closed, stop and tell Daniel.

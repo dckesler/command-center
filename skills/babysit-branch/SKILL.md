@@ -5,9 +5,13 @@ description: Get a GitLab MR merge-ready — resolve conflicts with the target b
 
 # Babysit Branch Skill
 
-Poll the CI/CD pipeline on the current branch's open GitLab MR until it reaches a terminal state. Then wait for review comments to settle, collect unresolved discussions from **any author** (humans and bots), and **triage them yourself**: fix every comment that is worth fixing, close the rest with a reason, summarize what you did, and push the fixes with `/push-branch` — which lands back here for the new pipeline. Keep looping until CI is green on the current `HEAD` and no thread is open, then tell Daniel the MR is ready for his review. **The Jira ticket stays `In Progress` the whole time.** Daniel reviews the MR himself; when he approves he posts it for the team's review and tells you — only then does the ticket move to `IN CODE REVIEW` (Step 6).
+Wait on the CI/CD pipeline of the current branch's open GitLab MR until it reaches a terminal state. Then wait for review comments to settle, collect unresolved discussions from **any author** (humans and bots), and **triage them yourself**: fix every comment that is worth fixing, close the rest with a reason, summarize what you did, and push the fixes with `/push-branch` — which lands back here for the new pipeline. Keep looping until CI is green on the current `HEAD` and no thread is open, then tell Daniel the MR is ready for his review. **The Jira ticket stays `In Progress` the whole time.** Daniel reviews the MR himself; when he approves he posts it for the team's review and tells you — only then does the ticket move to `IN CODE REVIEW` (Step 6).
 
 Daniel is not watching. He hears from this skill at exactly two kinds of moment: **the MR is ready** (Step 5), and **a question only he can answer** — a conflict where both sides are intentional (Step 1a), a CI failure you cannot fix within the MR's scope (Step 1c), a reviewer question about product intent (Step 4). Everything else — which comments to fix, whether to push, whether to update from the target branch, whether to retry a flaky job — is your call. Never ask "ready to push?" or "fix or continue?". Never move the ticket to Code Review on your own — not on a green pipeline, not on "ready for review"; only on Daniel's word that he posted it.
+
+## Running the wait commands
+
+The waiting is done by one blocking command, `cc-mr` (`wait-ci`, `wait-review`; `cc-mr status` reads the MR once). Run it from inside the repo checkout so `glab` resolves the project, and make **one call**: in the foreground, with the longest timeout your shell tool allows. If the tool returns before the command finishes because it moved it to the background, wait on that same shell (for example with `AwaitShell`). Never start a second `cc-mr`, and never poll with `sleep` or by re-running it. Progress goes to stderr; the **last stdout line is the result**, and the exit code tells you which branch to take. Refer to the MR as `'!<MR_IID>'` (quoted).
 
 ## Notifying Daniel
 
@@ -20,231 +24,129 @@ cc-report --severity attention "<KEY>: needs you — <the question in a few word
 
 `cc-report` picks the destination itself (the project's central agent, or Command Center's worktrees tab) and marks this tmux tab, so Daniel sees it without watching the pane. Status lines ("pipeline running", "2 fixed, 1 closed") stay in the chat — do not report them.
 
-**Standing rule — any push restarts polling.** Whenever new commits land on a branch with an open MR (via `/push-branch`, a manual `git push`, or a fix you committed yourself), re-enter this skill at **Step 1** for the new `HEAD` SHA. A push means a new pipeline and a fresh round of bot/human review; never treat the MR as babysat because an earlier SHA was.
+**Standing rule — any push restarts the CI wait.** Whenever new commits land on a branch with an open MR (via `/push-branch`, a manual `git push`, or a fix you committed yourself), re-enter this skill at **Step 1** for the new `HEAD` SHA. A push means a new pipeline and a fresh round of bot/human review; never treat the MR as babysat because an earlier SHA was.
 
-## Wake-up entry (read this first)
+## Where am I? (read this first when resuming)
 
-This skill is re-entered on every `ScheduleWakeup` fire. **Determine which phase you're in from the conversation history and jump straight there — do not re-derive MR info if it is already known:**
+After an interruption, or when a message arrives mid-run, work out the phase from the conversation history and jump straight there — do not re-derive MR info if it is already known. If a `cc-mr` command was running when you were interrupted, wait on that same shell rather than starting another.
 
 - MR info not yet captured and not handed from `/push-branch` → **Step 0** (derive MR info).
-- MR info known, CI pipeline not yet terminal → **Step 1** (CI polling).
+- MR info known, no `wait-ci` result yet for the current head → **Step 1**.
 - CI pipeline failed, not yet diagnosed → **Step 1c** (diagnose and act: fix / update / retry / escalate). Escalated and waiting on Daniel → act on his answer when it arrives (a fix → `/push-branch`; "carry on" → Step 2).
-- CI pipeline reached a terminal state (non-failed), review comments not yet listed → **Step 2** (review-comment polling).
-- CI failure escalated and Daniel said to carry on → **Step 2** (review-comment polling).
-- Review comments collected, triage not yet done → **Step 3** (collect) then **Step 4** (fix / close autonomously). No wakeups during triage; it runs straight through.
+- CI pipeline reached a terminal state (non-failed, or held only by the QA Audit gate), review comments not yet read → **Step 2**.
+- Review comments read, triage not yet done → **Step 3** then **Step 4** (fix / close autonomously). Triage runs straight through, with no waiting in between.
 - Triage done with fixes sitting in the working tree → `/push-branch` (Step 4a hands off itself; if you are here, the push has not happened — run it now).
-- Blocked on a question for Daniel with no pipeline in flight → do not schedule wakeups; wait. If a pipeline **is** in flight while a question is open (Step 4a's left-open items after a push), keep polling and act on the answer whenever it arrives (Step 4b).
-- MR has conflicts with its target branch (Step 1a found `has_conflicts: true`) and they are not yet resolved → **Step 1a**. If you already asked the user how to resolve a genuine intent conflict, wait for their answer.
-- New commits were pushed to the MR since the last CI poll (a `/push-branch` handoff after triage, a manual push, or `git rev-parse HEAD` no longer matches the SHA you last polled) → **Step 1** for the **new** `HEAD` SHA. Reset `REVIEW_POLLS` to 0 and record the push time as `SINCE` (see Step 2).
-- Step 5 printed (MR ready) and Daniel has not yet said he posted the MR for review → no wakeups; wait. His message that he posted it → **Step 6** (move the ticket to Code Review). His review feedback instead → fix it, `/push-branch`, back to Step 1; the ticket stays In Progress.
-- A message that the MR has unresolved review threads again — from Daniel, or a `[cc mail]` from `cc-mrs` / central after he asked for a pass on his MRs — at any point after Step 5 → **Step 1** if CI is not green on the current `HEAD`, otherwise **Step 3** → **Step 4** on the new threads, then `/push-branch` and the usual loop back to Step 5. Whatever status the ticket has by then (In Progress or IN CODE REVIEW) stays; never move it in either direction for this.
+- Blocked on a question for Daniel with no pipeline in flight → do not run a wait command; wait for his answer. If a pipeline **is** in flight while a question is open (Step 4a's left-open items after a push), keep going with `cc-mr wait-ci` and act on the answer whenever it arrives (Step 4b).
+- MR has conflicts with its target branch (`wait-ci` exited 4) and they are not yet resolved → **Step 1a**. If you already asked how to resolve a genuine intent conflict, wait for the answer.
+- New commits were pushed to the MR since the last `wait-ci` (a `/push-branch` handoff after triage, a manual push) → **Step 1** for the **new** head. Treat the new push as a fresh round of review: the first `wait-review` after it is read without `--full` (see Step 3).
+- Step 5 printed (MR ready) and Daniel has not yet said he posted the MR for review → wait. His message that he posted it → **Step 6** (move the ticket to Code Review). His review feedback instead → fix it, `/push-branch`, back to Step 1; the ticket stays In Progress.
+- A message that the MR has unresolved review threads again — from Daniel, or a `[cc mail]` from `cc-mrs` / central after he asked for a pass on his MRs — at any point after Step 5 → **Step 1** if CI is not green on the current head, otherwise **Step 3** (`cc-mr wait-review '!<MR_IID>' --max 0s` reads the comments at once) → **Step 4** on the new threads, then `/push-branch` and the usual loop back to Step 5. Whatever status the ticket has by then (In Progress or IN CODE REVIEW) stays; never move it in either direction for this.
 
-Always reuse the MR IID, MR URL, and repo slug captured earlier in the conversation rather than re-deriving them.
+Always reuse the MR IID, MR URL, and branch captured earlier in the conversation rather than re-deriving them.
 
-**Loop:** CI → review comments → autonomous triage → summary → `/push-branch` → back to CI. Do not print Step 5 until that loop has nothing left to do: CI terminal on the current `HEAD`, no conflicts with the target branch, no unresolved comments, and no fixes sitting unpushed in the working tree.
+**Loop:** CI → review comments → autonomous triage → summary → `/push-branch` → back to CI. Do not print Step 5 until that loop has nothing left to do: CI terminal on the current head, no conflicts with the target branch, no open resolvable threads, no untriaged general comments, and no fixes sitting unpushed in the working tree.
 
 Track `ROUNDS` — pushes this skill has caused for this MR. After **5** rounds without reaching Step 5, stop and escalate per *Notifying Daniel*: something is oscillating (a bot re-flagging your fix, a test that fails differently each run) and another round will not fix it.
 
 ## Step 0: Derive MR Info (standalone entry only)
 
-Skip this step entirely if the MR IID, MR URL, and repo slug are already known from the conversation (e.g. handed off from `/push-branch`).
+Skip this step entirely if the MR IID and MR URL are already known from the conversation (e.g. handed off from `/push-branch`).
 
 Run as a single Bash call:
 
 ```bash
-git branch --show-current && git remote get-url origin && glab mr view --output json 2>/dev/null | jq -r '"\(.iid)\n\(.web_url)"'
+git branch --show-current && cc-mr status --json | jq -r '"\(.iid)\t\(.url)\t\(.state)"'
 ```
 
-- Parse the **branch name** from `git branch --show-current`.
-- Parse the **repo slug** from the remote URL in `OWNER/REPO` or `GROUP/NAMESPACE/REPO` format for use with `-R`.
-- Parse the **MR IID** (first line of `jq` output) and **MR URL** (second line).
-- If `glab mr view` fails or returns no open MR, tell the user: "No open MR found for this branch. Push one first with `/push-branch`, or open an MR manually in GitLab." Then stop.
+- The first line is the **branch name**. The second is the **MR IID**, **MR URL** and state, tab-separated.
+- If `cc-mr` finds no MR (exit 1, one line on stderr) or the state is not `opened`, tell the user: "No open MR found for this branch. Push one first with `/push-branch`, or open an MR manually in GitLab." Then stop.
 
 Once captured, proceed to Step 1.
 
-## Step 1a: Check Mergeability (conflicts)
+## Step 1a: Conflicts with the target branch
 
-Run this once per SHA, before the first CI poll for that SHA — a conflicted MR can go green and still be unmergeable.
+`cc-mr wait-ci` checks mergeability once, before it waits on any pipeline — a conflicted MR can go green and still be unmergeable. It prints `conflicts <target_branch>` and exits 4. (Other `detailed_merge_status` values such as `ci_still_running`, `discussions_not_resolved` or `not_approved` are expected mid-loop; only a conflict needs action here.) Resolve it now, before CI runs on a commit that cannot merge:
 
-```bash
-glab mr view <MR_IID> -R <repo-slug> --output json \
-  | jq -r '"\(.target_branch)\t\(.has_conflicts)\t\(.detailed_merge_status)"'
-```
+1. `git fetch origin <target_branch>` and `git merge origin/<target_branch>` (match the repo's habit — use `git rebase origin/<target_branch>` only if the repo's MRs are normally rebased and the branch is not shared).
+2. For each conflicted file, read both sides and the surrounding code. Keep the intent of **both** the branch and the target: a target-side rename or signature change applies to the branch's new code too; a branch-side fix is not dropped because the target touched the same lines.
+3. If the two sides want incompatible things (both changed the same behaviour on purpose), `git merge --abort`, show the conflicting hunks with one line on what each side intends, and ask Daniel which wins per *Notifying Daniel*. **Do not run a wait command** — wait for the answer.
+4. After resolving, run the repo's checks on the touched files, then continue to `/push-branch` — this is a push, so it hands back here at Step 1 for the new head.
 
-- `has_conflicts` is `false` → continue to Step 1. (`detailed_merge_status` values like `ci_still_running`, `discussions_not_resolved` or `not_approved` are expected mid-loop; only `conflict` needs action here.)
-- `has_conflicts` is `true` → resolve them now, before CI runs on a commit that cannot merge:
-  1. `git fetch origin <target_branch>` and `git merge origin/<target_branch>` (match the repo's habit — use `git rebase origin/<target_branch>` only if the repo's MRs are normally rebased and the branch is not shared).
-  2. For each conflicted file, read both sides and the surrounding code. Keep the intent of **both** the branch and the target: a target-side rename or signature change applies to the branch's new code too; a branch-side fix is not dropped because the target touched the same lines.
-  3. If the two sides want incompatible things (both changed the same behaviour on purpose), `git merge --abort`, show the conflicting hunks with one line on what each side intends, and ask Daniel which wins per *Notifying Daniel*. **Do not schedule a wakeup** — wait for the answer.
-  4. After resolving, run the repo's checks on the touched files, then continue to `/push-branch` — this is a push, so it hands back here at Step 1 for the new `HEAD`.
-
-## Step 1: Poll CI/CD Pipeline Status
-
-GitLab creates two pipelines per MR: a **branch push pipeline** (source `push`) and a **merge request pipeline** (source `merge_request_event`). On many repos the push pipeline is `skipped` and the MR pipeline is the one that actually runs jobs — so prefer the MR pipeline when one exists. But **some repos (e.g. `smartsense4/core`) never create a `merge_request_event` pipeline at all** — only the push pipeline runs. On those repos, querying `refs/merge-requests/<MR_IID>/head` returns `null` forever, even after CI has already finished, which would otherwise cause an infinite polling loop.
-
-To handle both cases, query the MR pipeline first, and fall back to the push pipeline for the branch — matched against the **current HEAD SHA** — if the MR pipeline query comes back empty:
+## Step 1: Wait for the CI Pipeline
 
 ```bash
-CURRENT_SHA=$(git rev-parse HEAD)
-PIPE=$(glab ci list --ref "refs/merge-requests/<MR_IID>/head" -R <repo-slug> -F json 2>/dev/null | jq -c '.[0] // empty')
-if [ -z "$PIPE" ] || [ "$PIPE" = "null" ]; then
-  PIPE=$(glab ci list --ref "<branch>" -R <repo-slug> -F json 2>/dev/null \
-    | jq -c --arg sha "$CURRENT_SHA" '[.[] | select(.sha == $sha)][0] // empty')
-fi
-echo "$PIPE" | jq -r 'if . and . != "" then (.status, .web_url) else ("null","null") end'
+cc-mr wait-ci '!<MR_IID>'
 ```
 
-This returns exactly two lines: the pipeline's state, then its URL. Matching the push pipeline against `CURRENT_SHA` matters — it ensures you're reading the pipeline for the commit actually on the branch right now, not a stale pipeline from an earlier commit that hasn't been superseded yet. If neither query finds a pipeline for the current SHA, the output will be `null\nnull` — treat that as non-terminal and keep polling. The terminal states are:
-- `success` — pipeline passed
-- `failed` — pipeline failed
-- `canceled` — pipeline was canceled
-- `skipped` — no automated jobs ran (only manual jobs configured); treat as terminal
+It waits for the pipeline of the MR's **current head SHA** — not an older pipeline that has not been superseded yet. It prefers the merge request pipeline, and falls back to the branch's push pipeline for repos that never create one (e.g. `smartsense4/core`). If it warns on stderr that local `HEAD` differs from the MR's head, you have local commits that are not on the MR (or the branch is behind): the result is about the MR's code, not yours — push first.
 
-**Non-terminal states** (keep polling): `running`, `pending`, `created`, `waiting_for_resource`, `preparing`
+Read the last stdout line and the exit code:
 
-### Polling loop behaviour
+| exit | last line | do |
+|---|---|---|
+| 0 | `success <url>` | "✅ Pipeline passed for `<branch>`." → Step 2 |
+| 1 | `failed <url>` | "❌ Pipeline failed for `<branch>`." The failed jobs and their log tails are printed above it → **Step 1c** |
+| 1 | `canceled <url>` | "⚠️ Pipeline was canceled for `<branch>`." → Step 2 |
+| 1 | `skipped <url>` | "Pipeline skipped — only manual jobs are configured. No automated CI ran." → Step 2 |
+| 2 | `timeout <state> …` | run `wait-ci` once more; a second timeout is an escalation: say what state it is stuck in (and if the line ends `(GitLab could not be reached)`, say that) per *Notifying Daniel* |
+| 3 | `manual <url>` | the automated jobs passed and a manual gate holds the pipeline. The line above names the jobs (`waiting on manual jobs: <stage> / <name>, …`). If **every** job named is in the `QA Audit` stage, treat CI as passed → Step 2, and name the QA Audit gate in the Step 5 message as still outstanding. Any other manual job is a question for Daniel (per *Notifying Daniel*). **You never play a manual job.** |
+| 4 | `conflicts <target>` | **Step 1a** |
+| 5 | `head moved <old>→<new>` | someone pushed while you waited: start Step 1 again for the new head |
+| 1 (stderr only) / 64 / 70 | no MR / usage / unexpected | fix the command or the MR ref, or tell Daniel what `cc-mr` said |
 
-Use `ScheduleWakeup` with `delaySeconds: 30` to schedule each poll. Pass the original `/babysit-branch` invocation as the `prompt` so the skill re-enters on each wakeup.
-
-On each wakeup:
-1. Run the JSON status check above.
-2. If the state is **non-terminal**: tell the user the current status and schedule the next wakeup in 30 seconds with reason `"polling CI pipeline for <branch>"`.
-3. If the state is **terminal**: print the CI status line (below), then **continue to Step 2** to begin review-comment handling. Do not touch the Jira ticket here — a green pipeline does not move it (see Step 6). Do NOT print the MR/Jira links yet and do NOT end the loop — the links print only at the very end (Step 5).
-
-### CI terminal status messages
-
-- `success` → "✅ Pipeline passed for `<branch>`."
-- `failed` → "❌ Pipeline failed for `<branch>`." Then run **Step 1c** to diagnose the failure.
-- `canceled` → "⚠️ Pipeline was canceled for `<branch>`."
-- `skipped` → "Pipeline skipped — only manual jobs are configured. No automated CI ran."
-
-Do not include the pipeline URL in any terminal state message. On `failed`, run Step 1c; for `success` / `canceled` / `skipped`, skip it. Regardless of which terminal state was reached, proceed to Step 2 (review comments are independent of the CI outcome).
+Do not include the pipeline URL in any terminal state message. Regardless of which terminal state was reached, proceed to Step 2 unless the table says otherwise (review comments are independent of the CI outcome). Do not touch the Jira ticket here — a green pipeline does not move it (see Step 6). Do NOT print the MR/Jira links yet and do NOT end the loop — the links print only at the very end (Step 5).
 
 ## Step 1c: Diagnose Pipeline Failure
 
-This runs **once**, immediately after a `failed` terminal state is detected. Skip entirely for any non-`failed` state.
+This runs **once**, immediately after `wait-ci` reports `failed`. Skip entirely for any other result.
 
-1. **Get the pipeline ID** from the same query (with fallback) used in Step 1:
-   ```bash
-   CURRENT_SHA=$(git rev-parse HEAD)
-   PIPE=$(glab ci list --ref "refs/merge-requests/<MR_IID>/head" -R <repo-slug> -F json 2>/dev/null | jq -c '.[0] // empty')
-   if [ -z "$PIPE" ] || [ "$PIPE" = "null" ]; then
-     PIPE=$(glab ci list --ref "<branch>" -R <repo-slug> -F json 2>/dev/null \
-       | jq -c --arg sha "$CURRENT_SHA" '[.[] | select(.sha == $sha)][0] // empty')
-   fi
-   echo "$PIPE" | jq -r '.id'
-   ```
+`wait-ci` has already printed what you need: each failed job as `<stage> / <name>` followed by the last 40 lines of its log (ANSI stripped, lines cut at 200 characters, logs for at most 3 jobs, then `... and N more failed jobs`). Read that output; do not fetch the logs again. If it says `no failed jobs in the pipeline`, note "No failed jobs found in pipeline — it may have been a pipeline-level error." and continue to Step 2; a job with `(no log available)` gets "No log available for `<job_name>`."
 
-2. **List failed jobs** for that pipeline:
-   ```bash
-   glab api "projects/:id/pipelines/<PIPELINE_ID>/jobs" \
-     | jq -r '.[] | select(.status == "failed") | "\(.id)\t\(.stage)\t\(.name)"'
-   ```
-   Each line is `<JOB_ID>\t<stage>\t<job_name>`. If no jobs are returned, note "No failed jobs found in pipeline — it may have been a pipeline-level error." and continue to Step 2.
-
-3. **For each failed job** (cap at 3 jobs to avoid excessive output), fetch the tail of its log:
-   ```bash
-   glab api "projects/:id/jobs/<JOB_ID>/trace" 2>/dev/null | tail -60
-   ```
-   If the trace is empty or the API call fails (e.g. the job has no log), note "No log available for `<job_name>`."
-
-4. **Write a concise failure summary** in the chat (information, not a question):
+1. **Write a concise failure summary** in the chat (information, not a question):
    - List each failed job by `<stage> / <job_name>`.
-   - Under each job, show the last ~20 meaningful lines of its log (strip ANSI escape codes with `sed 's/\x1b\[[0-9;]*m//g'` if they appear). Truncate long lines at 200 chars. Focus on error lines — lines containing `error`, `Error`, `ERROR`, `FAILED`, `fatal`, `exit code`, or `npm ERR!` are most useful; include the surrounding 3 lines of context.
-   - If there are more than 3 failed jobs, note "… and N more failed jobs. See the pipeline in GitLab for the full list." but do not fetch logs for the extras.
+   - Under each job, show the last ~20 meaningful lines of its log. Focus on error lines — lines containing `error`, `Error`, `ERROR`, `FAILED`, `fatal`, `exit code`, or `npm ERR!` are most useful; include the surrounding 3 lines of context.
+   - If `wait-ci` reported more than 3 failed jobs, note "… and N more failed jobs. See the pipeline in GitLab for the full list."
 
-5. **Decide whether the failure is this MR's.** A failure is in scope when the failing job exercises files this MR changed, or the error names a symbol, test or path the MR touched. When it looks unrelated (a job this MR did not affect, a flaky integration test, an infrastructure error), check whether the branch is behind its target — another MR may already have fixed it:
+2. **Decide whether the failure is this MR's.** A failure is in scope when the failing job exercises files this MR changed, or the error names a symbol, test or path the MR touched. When it looks unrelated (a job this MR did not affect, a flaky integration test, an infrastructure error), check whether the branch is behind its target — another MR may already have fixed it:
    ```bash
    git fetch -q origin <target_branch> && git rev-list --count HEAD..origin/<target_branch>
    ```
    A non-zero count means the branch is behind. Say so in the summary.
 
-6. **Act — do not ask.** Take the first option that fits:
+3. **Act — do not ask.** Take the first option that fits:
    - **Fix** — the failure is this MR's and the cause is clear from the log (lint, type error, a test the change broke, a missing import, a snapshot the change legitimately altered). Fix it in the working tree, run the failing check locally when you can, show the diff, and run `/push-branch` (Step 0 commits with the standard message; same branch, same MR — never a second MR). It hands back here at Step 1 for the new pipeline.
    - **Update** — the failure looks unrelated and the branch is behind its target. `git merge origin/<target_branch>` (conflicts per Step 1a), then `/push-branch`. The new pipeline tells you whether it was really unrelated.
-   - **Retry** — the failure looks unrelated, the branch is current, and the log reads like infrastructure or flake (runner lost, network timeout, a test the MR did not touch that passed on the previous pipeline). Retry each failed job once — `glab api -X POST "projects/:id/jobs/<JOB_ID>/retry"` — and go back to Step 1 polling. One retry per SHA; a second identical failure is not flake.
+   - **Retry** — the failure looks unrelated, the branch is current, and the log reads like infrastructure or flake (runner lost, network timeout, a test the MR did not touch that passed on the previous pipeline). Retry each failed job once — `glab api -X POST "projects/:id/jobs/<JOB_ID>/retry"` — and go back to Step 1. The job ids are not in `wait-ci`'s output; the pipeline id is the trailing number of the URL on its `failed` line:
+     ```bash
+     glab api "projects/:id/pipelines/<PIPELINE_ID>/jobs?scope[]=failed&per_page=100" | jq -r '.[] | select(.allow_failure | not) | "\(.id)\t\(.stage)\t\(.name)"'
+     ```
+     One retry per SHA; a second identical failure is not flake.
    - **Escalate** — none of the above fits: the cause is unclear, a real fix would break the scope rule below, the same job has failed after two fix rounds, or the retry failed again. Say what failed, what you tried and what you think it needs, then stop per *Notifying Daniel*. When Daniel answers, do what he says (a fix → `/push-branch`; "carry on" → Step 2).
 
    **Scope rule for any CI fix you make yourself.** Fix the code this MR changed. Never edit `.gitlab-ci.yml`, CI scripts, lint/type/test configuration, thresholds, timeouts or retry counts to make a failure pass; never skip, delete or `.only` a test to get green; never change code outside the MR's scope. If a genuine fix would require any of those, do not do it — report what you found and why it needs a human decision, then ask.
 
-## Step 2: Poll until Review Comments Are Ready to Triage
+## Step 2: Wait for Review Comments
 
-After CI is terminal, wait until review activity has settled enough to list comments. Prefer waiting for CodeAnt's finished signal when that bot is reviewing, but **do not require CodeAnt** — human reviewers and other bots count too.
-
-CodeAnt signals completion in one of two ways (author username/name contains `codeant`, case-insensitive):
-
-1. **Review Status table** — a comment with heading `## 🤖 CodeAnt AI — Review Status` containing a table row with `✅ Reviewed your PR` and a non-empty Finished timestamp.
-2. **Legacy phrase** — a comment body containing `CodeAnt AI finished reviewing your PR.`
-
-Bots re-review on every push, so an old "finished" comment from a previous SHA must not count. `SINCE` is the epoch time of the commit at the current `HEAD` (the commit you are babysitting); only CodeAnt notes created after it count as activity for this round:
+After CI is terminal, wait until review activity has settled enough to read the comments. Prefer waiting for CodeAnt's finished signal when that bot is reviewing, but **do not require CodeAnt** — human reviewers and other bots count too.
 
 ```bash
-SINCE=$(git log -1 --format=%ct HEAD)
-glab api "projects/:id/merge_requests/<MR_IID>/discussions?per_page=100" --paginate \
-  | jq -r --argjson since "$SINCE" '
-      def is_codeant:
-        ((.author.username // "" | ascii_downcase | test("codeant"))
-         or (.author.name // "" | ascii_downcase | test("codeant")));
-      def is_codeant_done:
-        (.body | test("CodeAnt AI finished reviewing your PR."; "i"))
-        or (.body | test("✅ Reviewed your PR"; "i"));
-      def is_status_noise:
-        is_codeant and is_codeant_done;
-      def is_recent:
-        ((.updated_at // .created_at // "1970-01-01T00:00:00Z")
-         | sub("\\.[0-9]+"; "") | fromdateiso8601) >= $since;
-      . as $all
-      | {
-          codeant_done: ([ $all[].notes[] | select(is_codeant and is_codeant_done and is_recent) ] | length > 0),
-          codeant_seen: ([ $all[].notes[] | select(is_codeant and is_recent) ] | length > 0),
-          open_threads: ([ $all[]
-            | . as $d
-            | .notes[0]
-            | select(.system | not)
-            | select(is_status_noise | not)
-            | select(.resolved | not)
-          ] | length)
-        }
-      | "\(.codeant_done)\t\(.codeant_seen)\t\(.open_threads)"
-    '
+cc-mr wait-review '!<MR_IID>'
 ```
 
-- `:id` is replaced by glab with the current repo's project ID (the skill runs inside the repo). If that fails, substitute the URL-encoded repo slug, e.g. `projects/group%2Fsub%2Frepo/...`.
-- CodeAnt's Review Status table is often **edited in place** rather than re-posted; if `codeant_seen` stays `false` but a CodeAnt status comment exists whose `updated_at` is after `SINCE` and shows `✅ Reviewed your PR`, treat `codeant_done` as `true`.
-- Track how many Step 2 polls have run since CI went terminal **for the current SHA** in the conversation (`REVIEW_POLLS`, start at 0, increment each wakeup, reset to 0 after every push).
-- **Proceed to Step 3** when any of these is true:
-  - `codeant_done` is `true` (CodeAnt finished), or
-  - `codeant_seen` is `false` and `REVIEW_POLLS >= 2` (no CodeAnt activity after ~1 minute — don't hang waiting for a bot that isn't running), or
-  - `REVIEW_POLLS >= 10` (~5 minutes) — list whatever comments exist and stop waiting.
-- Otherwise: tell the user "Waiting on review comments…" (mention CodeAnt specifically only when `codeant_seen` is true and `codeant_done` is false) and schedule the next wakeup in 30 seconds with reason `"polling review comments for <branch>"`.
+On the **first round for an MR** — you have not read this MR's comments in this conversation — add `--full` to that call (Step 3 says why).
 
-## Step 3: Collect Unresolved Review Comments
+It waits until CodeAnt has finished reviewing the current head (an old "finished" comment from a previous SHA does not count), or until there has been no CodeAnt activity for about a minute, or for at most 5 minutes (`--max` changes that); then it prints the open comments (Step 3). It exits 0. If it ends without CodeAnt having finished, a line on stderr says so; carry on with what is there.
 
-Fetch the discussions again and extract every unresolved non-system discussion root **from any author**, excluding CodeAnt completion-summary comments. Capture discussion ID, author, resolved state, and inline file/line when present:
+## Step 3: Collect the Open Review Comments
 
-```bash
-glab api "projects/:id/merge_requests/<MR_IID>/discussions?per_page=100" --paginate \
-  | jq -r '.[] | . as $d | (.notes[0])
-      | select(.system | not)
-      | select(
-          ((.author.username // "" | ascii_downcase | test("codeant"))
-            or (.author.name // "" | ascii_downcase | test("codeant")))
-          and ((.body | test("CodeAnt AI finished reviewing your PR."; "i"))
-            or (.body | test("✅ Reviewed your PR"; "i")))
-          | not)
-      | select(.resolved | not)
-      | { discussion_id: $d.id,
-          author: (.author.name // .author.username // "unknown"),
-          file: (.position.new_path // .position.old_path // null),
-          line: (.position.new_line // .position.old_line // null),
-          body: .body }'
-```
+`wait-review` prints one JSON line per open discussion from **any author** — resolvable threads *and* general MR comments — excluding CodeAnt's completion and status comments, then a last line `N open: R threads, G general (K new since head)`. Each entry has `discussion_id`, `author`, `is_bot`, `resolvable`, `notes`, `last_author`, `updated_at`, `since_head`, `file`, `line` and `body` (and `"truncated": true` when an old bot summary was cut to 300 characters). Keep the `discussion_id` for each item — you need it to reply and resolve in Step 4.
 
-Keep the `discussion_id` for each item — you need it to reply and resolve in Step 4. Note the count of already-resolved threads in one line if non-zero.
+What to triage:
 
-If there are **no** unresolved comments, say so in one line and skip straight to Step 5.
+- **Resolvable threads** (`resolvable: true`): every one, every round. This is the `R` in the count line.
+- **General comments** (`resolvable: false`): a plain MR comment, a bot summary (Snyk, Bugbot, CodeAnt's nitpicks and risk summaries). They cannot be resolved, so they never leave the list. On the **first round for an MR**, Step 2 ran with `--full` so every body is whole: triage **all** of them. On later rounds triage the ones with `since_head: true` (new, or edited in place since the head commit); a general comment with `since_head: false` was already seen in an earlier round. Treat as triaged any general comment you already handled in this conversation, by `discussion_id`.
 
-Otherwise **do not list them for the user to pick from and do not ask anything** — go straight to Step 4.
+If there is nothing to triage, say so in one line and skip straight to Step 5. Otherwise **do not list the comments for the user to pick from and do not ask anything** — go straight to Step 4.
 
 ## Step 4: Triage and Fix Autonomously
 
@@ -272,7 +174,16 @@ glab api -X POST "projects/:id/merge_requests/<MR_IID>/discussions/<DISCUSSION_I
 glab api -X PUT "projects/:id/merge_requests/<MR_IID>/discussions/<DISCUSSION_ID>?resolved=true"
 ```
 
+**General comments** (`resolvable: false`) cannot be resolved, so there is no resolve call. Decide fix / close / escalate the same way, and then:
+
+- Act on anything actionable in it (a fix goes in the working tree like any other).
+- Reply once to a **human's** general comment, saying what you did or why not (`POST .../discussions/<DISCUSSION_ID>/notes` as above; if GitLab refuses a reply to a plain note, post a new MR note that quotes it with `POST projects/:id/merge_requests/<MR_IID>/notes`). Do not reply again on later rounds.
+- Do **not** reply to a bot's summary comment.
+- List it in the Step 4a summary like any other (a general comment that needed nothing goes under *Closed* with its reason).
+
 Resolve fixed threads now (before the push) so the user's summary and GitLab agree; the fix itself reaches the MR on the next push.
+
+In these `glab api` paths glab fills `:id` in from the current repo (run them inside the checkout); if that fails, substitute the URL-encoded repo slug from `git remote get-url origin`, e.g. `projects/group%2Fsub%2Frepo/...`.
 
 **Do not commit and do not push here.** Leave the fixes in the working tree — Step 4a hands off to `/push-branch`, whose Step 0 commits them with the standard message and pushes.
 
@@ -297,9 +208,9 @@ Left open (needs you)
 
 Then act on it without asking:
 
-- **Anything fixed** → run `/push-branch` now. It commits (calling out the message), pushes to the same branch and MR (never a second MR), and hands back here at **Step 1** for the new `HEAD`. Reset `REVIEW_POLLS` to 0 and increment `ROUNDS`.
+- **Anything fixed** → run `/push-branch` now. It commits (calling out the message), pushes to the same branch and MR (never a second MR), and hands back here at **Step 1** for the new `HEAD`. Increment `ROUNDS`.
 - **Nothing fixed, nothing left open** → Step 5.
-- **Items left open** → these are questions only Daniel can answer. They are already in the summary under *Left open*; send one `cc-report --severity attention "<KEY>: needs you — <N> review question(s) on !<IID>"` per *Notifying Daniel*. If a push also happened, keep polling CI as normal; if not, do not schedule a wakeup — wait. When his answers arrive, handle them per Step 4b.
+- **Items left open** → these are questions only Daniel can answer. They are already in the summary under *Left open*; send one `cc-report --severity attention "<KEY>: needs you — <N> review question(s) on !<IID>"` per *Notifying Daniel*. If a push also happened, keep waiting on CI as normal; if not, do not run a wait command — wait. When his answers arrive, handle them per Step 4b.
 
 ### Step 4b: Messages from Daniel mid-loop
 
@@ -309,16 +220,22 @@ Then act on it without asking:
 
 ## Step 5: Final Output — MR URL and Jira Ticket URL
 
-Once CI is terminal for the current `HEAD` **and** no review comments remain unresolved **and** nothing from triage is sitting unpushed in the working tree, confirm the MR is actually mergeable:
+Once CI is terminal for the current head **and** no review comments remain untriaged **and** nothing from triage is sitting unpushed in the working tree, confirm the MR is actually mergeable:
 
 ```bash
-glab mr view <MR_IID> -R <repo-slug> --output json \
-  | jq -r '"\(.has_conflicts)\t\(.detailed_merge_status)\t\(.blocking_discussions_resolved)"'
+cc-mr status '!<MR_IID>'
 ```
 
-- `has_conflicts: true` → back to **Step 1a**.
-- `blocking_discussions_resolved: false` → a thread was opened or re-opened since triage; back to **Step 3**.
-- `detailed_merge_status` of `not_approved` (or anything else that needs a person) is **not** yours to fix — name it in the final line so Daniel knows what is still outstanding.
+```
+!615 opened draft=no sha=1a2b3c4d ci=success(1a2b3c4d) merge=not_approved conflicts=no approvals=0/1 threads=0 jira=In Progress
+```
+
+Read these fields:
+
+- `ci=` must be terminal **for the sha in `sha=`** (the same 8 characters). A different SHA in the parentheses means the pipeline is stale: back to Step 1. `ci=manual(...)` held only by the QA Audit gate (Step 1) is fine; name the gate.
+- `conflicts=yes` (or `merge=conflict`) → back to **Step 1a**.
+- `threads=` is not `0` (or `merge=discussions_not_resolved`) → a thread was opened or re-opened since triage; back to **Step 3**. (General comments are not in `threads=`: you track those yourself from Step 3.)
+- `merge=not_approved` (or anything else that needs a person) is **not** yours to fix — name it in the final line so Daniel knows what is still outstanding. If Step 1 found the QA Audit gate holding the pipeline, name that too ("QA Audit still to run"); you do not play it.
 
 This is the moment Daniel is meant to hear from this skill. Print the block below **and** send `cc-report --severity attention "<KEY>: MR ready for review — <MR URL>"` per *Notifying Daniel*.
 
@@ -337,7 +254,7 @@ Ticket stays In Progress — tell me when you have posted the MR for review and 
 🎟  Jira: https://smartsensebydigi.atlassian.net/browse/LW-17033
 ```
 
-Do not schedule another wakeup. Wait for Daniel:
+Do not start another wait. Wait for Daniel:
 
 - **He has review feedback** → treat it as Step 4 fixes, `/push-branch`, and the loop runs again from Step 1. The ticket stays In Progress; when the new round reaches Step 5, print the block again.
 - **He says he posted the MR for review** → Step 6.

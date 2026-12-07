@@ -1,11 +1,11 @@
 ---
 name: push-branch
-description: Push the current branch to origin and create a GitLab merge request using glab (or push follow-up commits to the branch's existing MR). Commits any outstanding changes first (calling out the message without waiting for confirmation), syncs AGENTS.md, runs pre/post-push hooks, creates the MR if none exists, and links it to the Jira ticket. Runs unattended; always hands off to /babysit-branch afterwards to poll CI and triage review comments. Use when the user asks to push a branch, create an MR, open a merge request, or push fixes to an MR.
+description: Push the current branch to origin and create a GitLab merge request using glab (or push follow-up commits to the branch's existing MR). Commits any outstanding changes first (calling out the message without waiting for confirmation), syncs AGENTS.md, runs pre/post-push hooks, creates the MR if none exists, and links it to the Jira ticket. Runs unattended; always hands off to /babysit-branch afterwards to wait on CI and triage review comments. Use when the user asks to push a branch, create an MR, open a merge request, or push fixes to an MR.
 ---
 
 # Push Branch Skill
 
-Commit any outstanding changes, push the current branch to origin, create a GitLab MR with an auto-derived title (or reuse the branch's existing open MR), link the MR to the Jira ticket, then hand off to `/babysit-branch` to poll CI and triage review comments.
+Commit any outstanding changes, push the current branch to origin, create a GitLab MR with an auto-derived title (or reuse the branch's existing open MR), link the MR to the Jira ticket, then hand off to `/babysit-branch` to wait on CI and triage review comments.
 
 **Nothing here waits on Daniel.** The commit message, AGENTS.md additions, hook results and the MR link are called out in the chat as information and the skill keeps going. The only stop is a hook failure you cannot fix within the branch's own changes (Steps 0 and 3b); then also run `cc-report --severity attention "<KEY>: needs you — <why>"` when `cc-report` is on `PATH` and `$TMUX_PANE` is set, so his tab lights up.
 
@@ -204,4 +204,4 @@ Now that the MR URL is captured, record it on the Jira ticket so the MR is linke
 
 ## Step 6: Hand Off to babysit-branch
 
-Invoke the `babysit-branch` skill at **Step 1** (CI polling for the SHA just pushed). This includes the first push that opens the MR **and** every later push after review-comment fixes — never skip CI polling because comments were already triaged once. Pass along the MR IID, MR URL, and repo slug captured above so it doesn't need to re-derive them.
+Invoke the `babysit-branch` skill at **Step 1**. It starts with `cc-mr wait-ci '!<IID>'` for the SHA just pushed, so **pass the MR IID** (plus the MR URL) — `cc-mr` resolves the project and the head commit from the MR itself. This includes the first push that opens the MR **and** every later push after review-comment fixes — never skip the CI wait because comments were already triaged once. Babysit-branch no longer needs the repo slug.

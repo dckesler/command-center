@@ -7,7 +7,7 @@
 import type { MrExtras, RepoInfo } from "../types.ts"
 import { readAgentStatuses, type AgentState } from "./agents.ts"
 import { run } from "./exec.ts"
-import { getMrExtras, gitlabUsername, remoteProjectPath } from "./gitlab.ts"
+import { getMrExtras, glabApiPaged, gitlabUsername, remoteProjectPath } from "./gitlab.ts"
 import { getTicketsByKeys } from "./jira.ts"
 import { parseRepoMap } from "./repos.ts"
 import { findWindowFor, listTmuxWindows } from "./tmux.ts"
@@ -69,7 +69,7 @@ interface GlabListMr {
   head_pipeline?: { status: string } | null
 }
 
-interface GlabNote {
+export interface GlabNote {
   id: number
   body: string
   system?: boolean
@@ -81,7 +81,7 @@ interface GlabNote {
   position?: { new_path?: string; old_path?: string; new_line?: number | null; old_line?: number | null } | null
 }
 
-interface GlabDiscussion {
+export interface GlabDiscussion {
   id: string
   notes: GlabNote[]
 }
@@ -101,6 +101,16 @@ export async function unresolvedThreads(repoPath: string | null, projectId: numb
   } catch {
     return null
   }
+  return threadsFromDiscussions(discussions)
+}
+
+/** Every discussion of an MR, all pages; null when a page fails. */
+export function fetchDiscussions(repoPath: string | null, projectId: number, iid: number): Promise<GlabDiscussion[] | null> {
+  return glabApiPaged<GlabDiscussion>(repoPath ?? undefined, `projects/${projectId}/merge_requests/${iid}/discussions`)
+}
+
+/** The unresolved resolvable threads among these discussions, oldest first (the `cc-mrs` definition). */
+export function threadsFromDiscussions(discussions: GlabDiscussion[]): ThreadSummary[] {
   const out: ThreadSummary[] = []
   for (const d of discussions) {
     const resolvable = d.notes.filter((n) => n.resolvable)

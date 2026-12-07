@@ -47,15 +47,15 @@ From the worktree directory (the current directory when launched via mkpanes):
 
 ### Step 3: Check for an existing MR
 
-Run `glab mr view <branch>` (or `glab mr list --source-branch=<branch>`) from the worktree.
+Run `cc-mr status --json` from the worktree (it resolves the MR from the current branch; one line on stderr and exit 1 mean there is no MR).
 
 - **No MR** — note that the branch hasn't been pushed / no MR opened yet. `/push-branch` is the next step once the work is ready.
 - **MR exists** — gather:
-  - State (open / merged / closed) and URL.
-  - Pipeline status of the latest commit.
-  - Approval state.
-  - Unresolved discussions — list each unresolved thread briefly (author + gist). CodeAnt bot suggestions count here too.
-  - Whether the MR branch is behind the local branch (unpushed local commits) or ahead of it (someone else pushed).
+  - State (open / merged / closed) and URL: `state`, `url`.
+  - Pipeline status of the latest commit: `pipeline.status`, and `pipeline.sha` against `sha` (a different SHA means the pipeline is stale).
+  - Approval state: `approvals`.
+  - Unresolved discussions — list each unresolved thread briefly (author + gist) from `threads.items` (`author`, `snippet`). CodeAnt bot suggestions count here too.
+  - Whether the MR branch is behind the local branch (unpushed local commits) or ahead of it (someone else pushed): compare `sha` with `git rev-parse HEAD`.
 
 If the MR is already **merged**, say so prominently — the remaining work is probably just wrap-up (`/wrap-up`), not more code.
 
