@@ -91,6 +91,12 @@
     "focusHours": "09:00-17:30"
   },
 
+  "relay": {
+    "$comment": "Deterministic relay router (src/agents/relayRules.ts): ordered rules decide per event line whether to forward it to central without the specialist, drop it, or leave it to the specialist. mode: off = nothing classified or logged (every line goes to its specialist); shadow = classify and log every line to relay-shadow.jsonl next to what the specialist then did, but deliver everything to the specialist as before (compare with `bun scripts/relay-shadow.ts`); on = for the tabs listed in tabs, forward/drop verdicts are applied (tabs not listed behave as in shadow). Forwarded and dropped lines stay in inbox.jsonl, marked routed, and never count as unread.",
+    "mode": "shadow",
+    "tabs": []
+  },
+
   "repos": {
     "$comment": "Repo alias → path for the worktrees tab and mkpanes-style launches. Leave empty to parse the alias list from the mkpanes script instead.",
     "example-repo": "~/code/example-repo"

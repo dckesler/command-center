@@ -83,7 +83,7 @@ Resolution order: environment variable → `config.json` → default.
 |---|---|---|---|
 | `user.name` | | `"the user"` | how agent prompts address you |
 | `user.email`, `user.jiraAccountId` | | `""` | your Atlassian identity (used by ticket skills) |
-| `dirs.config` | `CC_CONFIG_DIR` | `~/.config/command-center` | state: `agents.jsonl`, `inbox.jsonl`, `mail/`, `todos.json`, `focus-day.json`, `hub.json`, `central/`, `tui.log` |
+| `dirs.config` | `CC_CONFIG_DIR` | `~/.config/command-center` | state: `agents.jsonl`, `inbox.jsonl` (+ `inbox-archive.jsonl`, the lines trimmed from it), `relay-shadow.jsonl`, `mail/`, `todos.json`, `focus-day.json`, `hub.json`, `central/`, `tui.log` |
 | `dirs.projects` | `CC_PROJECTS_DIR` | `~/projects` | Projects tab root |
 | `dirs.skills` | | cursor/claude/agents skill dirs | roots scanned for `/skill` completion |
 | `commands.agent` | `CC_AGENT_CMD` | `cursor-cli` | command typed into tmux panes to start an agent (alias OK) |
@@ -114,6 +114,8 @@ Resolution order: environment variable → `config.json` → default.
 | `todos.focusCadenceMinutes` | | `30` | how long a focus todo may go without a progress note before a focus check |
 | `todos.focusMax` | | `3` | soft cap on focus todos; the Todos view warns past it |
 | `todos.focusHours` | | `09:00-17:30` | weekday window for focus checks and the start/end-of-day announcements |
+| `relay.mode` | `CC_RELAY_MODE` | `shadow` | relay router (`src/agents/relayRules.ts`): `off` = no classification, every event line goes to its specialist; `shadow` = classify and log every line to `relay-shadow.jsonl` beside what the specialist then did (`bun scripts/relay-shadow.ts` compares them), delivery unchanged; `on` = for the tabs in `relay.tabs`, lines the rules forward go straight to central and dropped ones go nowhere (both stay in `inbox.jsonl`, marked routed, never unread); other tabs behave as in `shadow` |
+| `relay.tabs` | `CC_RELAY_TABS` (comma-separated) | `[]` | tab ids (`todos`, `calendar`, `tickets`, `review`, …) whose forward/drop verdicts are applied when `relay.mode` is `on` |
 | `repos` | | `{}` | alias → path; overrides the mkpanes registry when non-empty |
 
 The shell skills (`cc-report`, `cc-mail`, `cc-central`, `cc-instruct`, `cc-inbox`, `cc-mrs`, `cc-mr`, `cc-review`, `cc-hub`, `cc-todo`, `cc-snapshot`, `cc-restore`,

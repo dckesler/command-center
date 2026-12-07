@@ -122,6 +122,12 @@ export interface Config {
     /** local time window "HH:MM-HH:MM" in which focus checks run (weekdays only) */
     focusHours: string
   }
+  relay: {
+    /** off = every event line goes to its specialist, nothing is classified or logged; shadow = classify and log each line (relay-shadow.jsonl) but still deliver everything to the specialist; on = for the tabs listed below, forward/drop verdicts are acted on */
+    mode: "off" | "shadow" | "on"
+    /** tab ids whose forward/drop verdicts are applied when mode is "on" (others behave as in shadow) */
+    tabs: string[]
+  }
   /**
    * Repo alias → path. When empty, the alias list is parsed from the mkpanes
    * script's `case` block (the original source of truth).
@@ -163,6 +169,7 @@ export const DEFAULTS: Config = {
   mail: { quietSeconds: 30, retrySeconds: 20, retryMinutes: 180, staleMinutes: 10 },
   email: { days: 7, filters: DEFAULT_EMAIL_FILTERS },
   todos: { focusCadenceMinutes: 30, focusMax: 3, focusHours: "09:00-17:30" },
+  relay: { mode: "shadow", tabs: [] },
   repos: {},
 }
 
@@ -194,6 +201,16 @@ function readFile(): Partialish {
     console.warn(`command-center: could not parse ${path}: ${(err as Error).message}`)
     return {}
   }
+}
+
+function relayMode(v: unknown): Config["relay"]["mode"] {
+  return v === "off" || v === "on" || v === "shadow" ? v : DEFAULTS.relay.mode
+}
+
+/** Tab ids from a JSON array or a comma-separated env value. */
+function relayTabs(v: unknown): string[] {
+  const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : []
+  return list.map((t) => String(t).trim()).filter(Boolean)
 }
 
 let cached: Config | null = null
@@ -259,6 +276,10 @@ export function config(): Config {
       focusHours: /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(String(file.todos?.focusHours ?? ""))
         ? String(file.todos?.focusHours)
         : DEFAULTS.todos.focusHours,
+    },
+    relay: {
+      mode: relayMode(env.CC_RELAY_MODE || file.relay?.mode),
+      tabs: relayTabs(env.CC_RELAY_TABS ?? file.relay?.tabs),
     },
     repos: Object.fromEntries(
       Object.entries(file.repos ?? {})

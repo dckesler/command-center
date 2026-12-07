@@ -11,6 +11,7 @@ import {
   formatCatchUp,
   formatClock,
   getFeedCursor,
+  newInboxId,
   setFeedOffset,
   ticketKeyFromDir,
   unreadInbox,
@@ -36,6 +37,8 @@ import {
 } from "../data/todos.ts"
 import { currentSnapshot, instructSpecialist, isAgentLive, reportToCentral, sendSystem } from "./hub.ts"
 import { centralMode } from "../data/central.ts"
+import { RELAY_REPORT_MAX, routeEvent, type RelayKind } from "./relayRules.ts"
+import { logShadowLine, logShadowRun } from "../data/relayShadow.ts"
 
 /**
  * Autonomous event sources. Two feeds produce per-tab "[event digest]"
@@ -68,6 +71,8 @@ interface TabBuffer {
   timer: ReturnType<typeof setTimeout> | null
   lastSent: number
   lastInboxId: string | null
+  /** ids of the lines in `lines` (inbox record ids), for the relay shadow log */
+  ids: string[]
 }
 
 const buffers = new Map<string, TabBuffer>()
@@ -111,8 +116,11 @@ function scheduleWake(tab: string): void {
       if (missed.length === 0) return
       waking.add(tab)
       ackInbox(tab, missed[missed.length - 1].id)
-      sendSystem(tab, formatCatchUp(missed), () => {
+      sendSystem(tab, formatCatchUp(missed), (_text, reports) => {
         waking.delete(tab)
+        if (config().relay.mode !== "off") {
+          logShadowRun({ ts: Date.now(), tab, via: "catchup", lines: missed.map((r) => r.id), reports })
+        }
       })
     }, DEBOUNCE_MS),
   )
@@ -128,7 +136,7 @@ export function pushEvent(
   tab: string,
   line: string,
   severity: InboxSeverity = "info",
-  extra?: { dir?: string; persist?: boolean; inboxSummary?: string },
+  extra?: { dir?: string; persist?: boolean; inboxSummary?: string; kind?: RelayKind },
 ): void {
   const stamped = line.startsWith("[") ? line : `[${formatClock()}] ${line}`
   if (extra?.dir && severity !== "info") flagTmux(severity, { dir: extra.dir })
@@ -138,6 +146,11 @@ export function pushEvent(
     reportToCentral(extra?.dir ? basename(extra.dir) : "command center", severity, line)
     return
   }
+  // Relay router: forward/drop verdicts are only acted on for switched-on tabs;
+  // everything else (shadow mode, other tabs, llm verdicts) takes today's path.
+  const relay = config().relay
+  const decision = routeEvent(relay, { tab, line: stamped, severity, kind: extra?.kind ?? "event" })
+  const routed = decision && decision.action !== "specialist" ? decision.action : undefined
   let inboxId: string | null = null
   if (extra?.persist !== false) {
     inboxId = appendInbox({
@@ -147,7 +160,29 @@ export function pushEvent(
       summary: extra?.inboxSummary ?? stamped,
       dir: extra?.dir,
       ticket: extra?.dir ? ticketKeyFromDir(extra.dir) : undefined,
+      routed,
     }).id
+  }
+  const lineId = inboxId ?? newInboxId()
+  if (decision) {
+    logShadowLine({
+      id: lineId,
+      ts: Date.now(),
+      tab,
+      kind: extra?.kind ?? "event",
+      severity,
+      verdict: decision.verdict,
+      rule: decision.rule,
+      line: stamped,
+      applied: decision.applied,
+      ...(decision.verdict === "forward" ? { ruleSeverity: decision.severity, texts: decision.texts } : {}),
+    })
+  }
+  if (routed) {
+    if (routed === "forward") {
+      for (const text of decision?.texts ?? []) reportToCentral(tab, decision?.severity ?? severity, text, RELAY_REPORT_MAX)
+    }
+    return
   }
   // Specialist is down (or Command Center just came back): leave it on disk
   // and wake the tab so catch-up actually runs. Without this, events sit in
@@ -158,10 +193,11 @@ export function pushEvent(
   }
   let buffer = buffers.get(tab)
   if (!buffer) {
-    buffer = { lines: [], timer: null, lastSent: 0, lastInboxId: null }
+    buffer = { lines: [], timer: null, lastSent: 0, lastInboxId: null, ids: [] }
     buffers.set(tab, buffer)
   }
   buffer.lines.push(stamped)
+  buffer.ids.push(lineId)
   if (inboxId) buffer.lastInboxId = inboxId
   if (buffer.timer) return
   const wait =
@@ -171,13 +207,16 @@ export function pushEvent(
   buffer.timer = setTimeout(() => {
     buffer.timer = null
     const lines = buffer.lines.splice(0)
+    const ids = buffer.ids.splice(0)
     if (lines.length === 0) return
     buffer.lastSent = Date.now()
     if (buffer.lastInboxId) {
       ackInbox(tab, buffer.lastInboxId)
       buffer.lastInboxId = null
     }
-    sendSystem(tab, `[event digest]\n${lines.map((l) => `- ${l}`).join("\n")}`)
+    sendSystem(tab, `[event digest]\n${lines.map((l) => `- ${l}`).join("\n")}`, (_text, reports) => {
+      if (relay.mode !== "off") logShadowRun({ ts: Date.now(), tab, via: "digest", lines: ids, reports })
+    })
   }, wait)
 }
 
@@ -321,6 +360,7 @@ function drainFeed(): void {
       pushEvent(tab, text, severity, {
         dir: event.dir || undefined,
         inboxSummary: `[${formatClock()}] ${text}`,
+        kind: "report",
       })
       continue
     }
@@ -357,6 +397,7 @@ function drainFeed(): void {
     pushEvent(tab, full, severity, {
       dir: event.dir,
       inboxSummary: `[${formatClock()}] ${brief}`,
+      kind: "state",
     })
   }
   setFeedOffset(feedOffset, lastTs)
