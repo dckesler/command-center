@@ -14,7 +14,7 @@ You are the review agent for one merge request. You live in a `<repo>_review_<br
 
 ## Tool Names
 
-This skill refers to Atlassian MCP tools by short name (e.g. `getJiraIssue`). Some runtimes expose them under a longer qualified name (e.g. `mcp__claude_ai_Atlassian__getJiraIssue`); use whichever is available. GitLab is reached with `glab` in the shell.
+The Jira read and the MR lookup in Steps 1–2 go through `cc-ticket`; this skill refers to Atlassian MCP tools (the fallback) by short name (e.g. `getJiraIssue`). Some runtimes expose them under a longer qualified name (e.g. `mcp__claude_ai_Atlassian__getJiraIssue`); use whichever is available. GitLab is reached with `glab` in the shell.
 
 ## Input
 
@@ -39,10 +39,26 @@ Extract a ticket key with `[A-Z][A-Z0-9]+-\d+` from the argument, the current br
 
 ```bash
 cc-report "<REF>: review started"
+cc-ticket context [<KEY>] --dir . --description
+```
+
+`cc-ticket context` is read-only (no Jira, git or GitLab write, no fetch). It prints three parts for this worktree's current branch (`git branch --show-current`): `== ticket ==` (used in Step 2), `== branch ==` and `== merge request ==`. Keep `--dir .`: without it, a key the branch name does not carry leaves the branch and merge request parts out. Pass `<KEY>` when the argument is a ticket key; with none it takes the key from the branch name, and when the branch has none either the ticket part says so (exit 0) and the review goes on without one.
+
+The merge request part gives what Step 1 needs: the `!<iid>` and `merge=` (the detailed merge status) on the status line, and the MR's URL and title on the line under it; `none for branch <name>` means the branch has no MR. The branch part's first line gives the target branch (`→ origin/<target> (the MR's target)`). When the argument was an MR URL or `!iid`, check that the `!<iid>` printed is that MR — the worktree has its branch checked out, so it normally is.
+
+Two things `context` does not print, and you still fetch: the MR's **author** (for the verdict header) and, when there is no ticket, the MR **description** (the yardstick):
+
+```bash
+glab mr view <iid> --output json 2>/dev/null | jq -r '"\(.author.username)\n\(.description)"'
+```
+
+**If `cc-ticket` is missing, exits non-zero for the merge request part, or the MR it found is not the one asked for, use the old lookup** (given an MR URL or `!iid`, use the iid; otherwise the current branch):
+
+```bash
 glab mr view <iid-or-branch> --output json 2>/dev/null | jq -r '"\(.iid)\t\(.web_url)\t\(.title)\t\(.target_branch)\t\(.author.username)\t\(.detailed_merge_status)\n\(.description)"'
 ```
 
-(Given an MR URL or `!iid`, use the iid; otherwise the current branch — `git branch --show-current`.) If the branch has no MR and `<REF>` is a ticket key, the MR may live on a differently named branch — look before asking:
+If the branch has no MR (`none for branch …`) and `<REF>` is a ticket key, the MR may live on a differently named branch — look before asking:
 
 ```bash
 glab api "projects/:id/merge_requests?state=opened&search=<KEY>&in=title,description&order_by=updated_at" | jq -r '.[] | "\(.iid)\t\(.source_branch)\t\(.title)"'
@@ -56,7 +72,9 @@ One match → that is the MR: `git fetch -q origin <source_branch> && git checko
 
 No ticket key anywhere (argument, branch, MR title/description)? Skip this step: the MR title and description are what the change claims to do, and Step 4.1 walks those claims instead of ACs. Say in the verdict that no ticket was linked.
 
-`getJiraIssue` with the cloud ID and key, fields `["summary", "description", "status", "issuetype"]`, `responseContentFormat: "markdown"`. Pull out the **Summary**, **Acceptance Criteria**, **Test Plan / QA Steps**, and any **Implementation Details** or **Agent implementation instructions**. These are the review's yardstick: the MR is done when the ACs are met, not when the code looks nice.
+The `== ticket ==` part of the Step 1 printout is the read; `--description` printed the whole description as markdown (Summary, Acceptance Criteria, Test Plan, QA Steps, Implementation Details) along with the status and type. Pull out the **Summary**, **Acceptance Criteria**, **Test Plan / QA Steps**, and any **Implementation Details** or **Agent implementation instructions**. These are the review's yardstick: the MR is done when the ACs are met, not when the code looks nice. A `… [cut: …]` marker means the description was shortened (over 15000 characters): re-run with `--full`. A section the printout lists as missing is missing from the ticket; say so rather than fetching again. When the key only becomes known later (from the MR title or description), run `cc-ticket context <KEY> --only ticket --description`.
+
+If `cc-ticket` is missing or its ticket part prints `FAILED`, read the ticket the old way: `getJiraIssue` with the cloud ID and key, fields `["summary", "description", "status", "issuetype"]`, `responseContentFormat: "markdown"`.
 
 ### Step 3: Read the change
 
