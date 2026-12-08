@@ -46,7 +46,7 @@ A project's central agent (started by `start-project`) may wrap up **its own tas
 - The Jira ticket is in a Done-category status, or there is no ticket.
 - Step 3 finds exactly one tmux window for the worktree path.
 
-The central agent runs from the project's `central` window, not from the worktree, so take the worktree path from `project-task --list` (or the worker's report) and run every `git` command with `-C <worktree-path>` / `-C <main-repo-path>` instead of relying on `pwd`. Skip Step 4b, Step 5's confirmation, Step 5b and Step 6 (the merge). Unattended mode never plays QA Audit jobs: an unmerged MR whose pipeline is held at `manual` by the QA Audit stage is reported as not merged, like any other open MR, and Daniel runs the audit from the worktree himself. Do Steps 7–9 (ticket already Done is a no-op), then tick the step in PROJECT.md and log it.
+The central agent runs from the project's `central` window, not from the worktree, so take the worktree path from `project-task --list` (or the worker's report) and run every `git` command with `-C <worktree-path>` / `-C <main-repo-path>` instead of relying on `pwd`. Skip Step 4b, Step 5's confirmation, Step 5b and Step 6 (the merge). Unattended mode never plays QA Audit jobs: an unmerged MR whose pipeline is held at `manual` by the QA Audit stage is reported as not merged, like any other open MR, and Daniel runs the audit from the worktree himself. Do Steps 7–9 (ticket already Done is a no-op), then tick the step in PROJECT.md with `cc-project tick "<step or #n>"` and log it with `cc-project log "<tab> wrapped up (MR !<iid> merged)"` (run both from the project directory, or add `--project <name>`).
 
 If any condition fails, fall back to the normal flow below — which means asking Daniel.
 

@@ -53,7 +53,7 @@ When Daniel or your launch prompt says to report (to the worktree agent, the pro
 
 ## Receiving reports (project central agents)
 
-Worker reports arrive in your chat as `[report HH:MM] (severity) <tab>: <text>` lines and are also appended to `.cc/inbox.jsonl` in the project directory. Fold them into `PROJECT.md` (Current state, Next steps, Log) and pass anything Daniel needs upward with `cc-report projects`. On resume, `tail -n 20 .cc/inbox.jsonl` to catch reports that arrived while you were down.
+Worker reports arrive in your chat as `[report HH:MM] (severity) <tab>: <text>` lines and are also appended to `.cc/inbox.jsonl` in the project directory. Fold them into `PROJECT.md` (Current state, Next steps, Log) with the `cc-project` skill; usually one `cc-project report "<one line>"` does it: it adds the Log entry, then runs `cc-report projects "<project>: <line>"` for you. Use `cc-report projects` directly for what needs no Log entry. On resume, `tail -n 20 .cc/inbox.jsonl` to catch reports that arrived while you were down.
 
 ## After the command
 
