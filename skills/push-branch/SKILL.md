@@ -194,13 +194,18 @@ Output the MR URL to the user. **Capture the MR IID** — it's the trailing numb
 Now that the MR URL is captured, record it on the Jira ticket so the MR is linked from the issue.
 
 1. Derive the ticket key from the branch name using the pattern `[A-Z]+-[0-9]+` (e.g., `LW-17033`). If the branch has no such key, skip this step (nothing to update) and continue to Step 6.
-2. Fetch the issue description with the Atlassian MCP:
-   - `getJiraIssue` with `cloudId: 3be885af-99d6-4514-939e-3c99560b10eb`, the derived `issueIdOrKey`, `fields: ["description"]`, and `responseContentFormat: "markdown"`.
-3. In the description text, find the bare `Merge Request` line (our ticket template renders it as a `## Merge Request` heading) and replace that occurrence with `Merge Request: <MR URL>`, where `<MR URL>` is the URL captured in Step 5. Preserve the rest of the description verbatim.
-   - If the text already contains `Merge Request: ` followed by a URL, it's already linked — skip the update.
-   - If there is no `Merge Request` text anywhere in the description, skip the update and note it in one line ("No `Merge Request` placeholder on `<TICKET>` — skipped MR link."), then continue.
-4. Write the updated description back with `editJiraIssue` using the same `cloudId` and `issueIdOrKey`, passing the full revised description.
-5. Confirm in one line: "🔗 Linked MR on `<TICKET>`." Then continue to Step 6.
+2. Run:
+   ```bash
+   cc-jira link-mr <TICKET> <MR URL>
+   ```
+   It reads the ticket's description and acts on its `Merge Request` line (our ticket template renders it as a `## Merge Request` heading), preserving the rest of the description verbatim:
+   - `merge request: linked <url>` — the bare `Merge Request` line (or a `Merge Request: TBD` placeholder) now reads `Merge Request: <MR URL>`. Confirm in one line: "🔗 Linked MR on `<TICKET>`."
+   - `merge request: already linked` — the description already has `Merge Request: ` followed by a URL, so nothing was written. Skip silently.
+   - `merge request: no "Merge Request" placeholder on <TICKET> — skipped MR link` — nothing was written. Note it in one line ("No `Merge Request` placeholder on `<TICKET>` — skipped MR link.") and continue.
+   It exits 0 in all three cases. `--dry-run` prints the write without making it.
+3. If `cc-jira` is missing or exits non-zero, do it by hand (never decode a token from the keychain or from `acli`): `getJiraIssue` with `cloudId: 3be885af-99d6-4514-939e-3c99560b10eb`, the ticket as `issueIdOrKey`, `fields: ["description"]`, `responseContentFormat: "markdown"`; replace the bare `Merge Request` line with `Merge Request: <MR URL>` and preserve the rest verbatim (skip if the text already has `Merge Request: ` followed by a URL, or has no `Merge Request` text); write the full revised description back with `editJiraIssue`. Then confirm as above and continue to Step 6.
+
+Continue to Step 6 either way.
 
 ## Step 6: Hand Off to babysit-branch
 

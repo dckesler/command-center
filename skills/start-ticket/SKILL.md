@@ -14,13 +14,13 @@ Prepare a Jira ticket so Daniel can start working on it, then plan and execute t
 5. **In the current sprint**
 6. **Planned and done** — investigate until the approach is executable, ask only when genuinely unsure, call out the plan, implement it, then hand off to `/push-branch`
 
-Update whatever isn't already correct on the ticket. Use the Atlassian MCP server only for Jira, targeting the SmartSense workspace. After the ticket is ready, use the current repo to plan and do the work, then hand off to `/push-branch`, which opens the MR and hands on to `/babysit-branch`. Daniel hears from this chain at two kinds of moment only: when the MR is ready for his review, and when a question comes up that only he can answer.
+Update whatever isn't already correct on the ticket. Use the Atlassian MCP server for Jira (plus `cc-ticket` to read the ticket in Step 1 and `cc-jira` for the assignee, sprint and status in Step 3), targeting the SmartSense workspace. After the ticket is ready, use the current repo to plan and do the work, then hand off to `/push-branch`, which opens the MR and hands on to `/babysit-branch`. Daniel hears from this chain at two kinds of moment only: when the MR is ready for his review, and when a question comes up that only he can answer.
 
 ## Known Constants
 
 - **Cloud ID** (do not look up): `3be885af-99d6-4514-939e-3c99560b10eb`
 - **Daniel Kesler** — account ID: `712020:1a6dc1ec-48ca-40bf-81ad-3cc54adc8642`, email: `dkesler@digi.com`. Do NOT call `atlassianUserInfo`.
-- **Sprint field**: `customfield_10007` — set via `editJiraIssue` to a numeric sprint ID.
+- **Sprint field**: `customfield_10007` — `cc-jira start` sets it; by hand (Step 4 fallback) via `editJiraIssue` to a numeric sprint ID.
 - **Universal Test Plan Agent** — account ID: `712020:7fe93eba-773b-4af4-9aca-acdb60bf7113`. A bot that posts an AI-generated test plan comment on tickets after a PR is linked. See Step 2.5.
 
 ## Tool Names
@@ -50,10 +50,18 @@ If no Jira key can be extracted, stop and tell the user what was passed.
 
 ### Step 1: Fetch the ticket
 
-Call `getJiraIssue` with the cloud ID and the extracted key, requesting fields:
-`["summary", "description", "status", "assignee", "issuetype", "priority", "customfield_10007", "comment"]`.
+```bash
+cc-ticket context <KEY> --only ticket --comments --description
+```
 
-Note the current title, description, assignee, status, sprint, and comments.
+It reads the ticket with GET requests only and prints one compact block: `<KEY>  <type>  <summary>` and the ticket URL; `status`, `assignee` and the active `sprint`; `test lead`, `labels`, `parent`, `links`; the description's section headings (`description sections:`, with the template sections it lacks); `comments:` count; the **whole description as markdown** (`[description]`); and the recent comments (`[comments]`, last five, each cut to 300 characters, with the Universal Test Plan Agent's `ACCEPTANCE-CRITERIA–DRIVEN TESTS` section in its own `[test plan agent …]` block when it commented).
+
+Note the current title (the summary), description, assignee, status, sprint, and comments from it. The issue type is on the first line (Step 2 picks the Bug or Standard template by it). `description sections:` and `template sections missing:` are a quick read for Step 2's comparison; a heading being present does not prove its content is right, so still compare against the template as Step 2 says. A `… [cut: …]` marker means a block was shortened (descriptions over 15000 characters, the test plan block over 3000); re-run with `--full` before relying on that part.
+
+**One thing `context` does not give you: the description in the form `editJiraIssue` takes.** The printout is a reading copy (inline formatting, attachments and some node types do not survive it). Step 2 and Step 2.5 replace the whole description when they edit it, so **when either will edit** (template sections are missing or wrong, or QA Steps bullets are to be appended), first call `getJiraIssue` with the cloud ID, the key, `fields: ["description"]` and `responseContentFormat: "markdown"`, and build the new description from that text, not from the printout. When neither step edits the description, do not fetch it.
+
+If `cc-ticket` is missing, or its ticket part prints `FAILED` (it exits non-zero; `3` credentials not set, `4` no such ticket, `5` refused, `1` Jira unreachable), do the old step: call `getJiraIssue` with the cloud ID and the extracted key, requesting fields
+`["summary", "description", "status", "assignee", "issuetype", "priority", "customfield_10007", "comment"]`, and note the current title, description, assignee, status, sprint, and comments. Never decode a token from the keychain or from `acli`.
 
 ### Step 1.5: Rename this tmux tab
 
@@ -126,25 +134,31 @@ Never overwrite existing QA Steps — only append what's missing. Apply via `edi
 
 If the comment's domain routing looks wrong for this ticket (e.g. labeled `MOBILE` for a web-only change), mention it to Daniel and suggest adding the `wrong_domain_universal` label — but don't add it automatically.
 
-### Step 3: Resolve the current sprint
+### Step 3: Assign, sprint, status — one command
 
-There is only ever one open sprint. Call `searchJiraIssuesUsingJql`:
+Run, with the ticket key:
 
-- `cloudId`: the constant above
-- `jql`: `project = <PROJECT_KEY> AND sprint in openSprints() ORDER BY updated DESC`
-- `fields`: `["customfield_10007"]`
-- `maxResults`: 1
+```bash
+cc-jira start <KEY>
+```
 
-Take the numeric sprint ID from the returned issue's `customfield_10007`. If no issue is returned (no open sprint), tell Daniel and skip the sprint update (still do assignee + status).
+It reads the ticket and then does, in this order and only when not already true:
 
-### Step 4: Apply the remaining changes (only what's needed)
+1. **Assignee** → Daniel.
+2. **Sprint** → the current sprint. The project's current sprint is resolved first: LW tickets use the active sprint of board 595; any other project's tickets use that project's open sprint (`project = <PROJECT_KEY> AND sprint in openSprints()`, as this skill always did). If there is no open sprint it prints `sprint: no active sprint … — skipped`, still does the assignee and status, and exits 0: tell Daniel in the Step 5 report.
+3. **Status** → `In Progress`, using the transition the ticket offers for that target. If `In Progress` cannot be reached from the ticket's status it changes nothing, lists the transitions that are available and exits 2: tell Daniel which status the ticket is in and which transitions exist, and do not pick another one.
 
-- **Assignee** — if not already Daniel, set `assignee_account_id` to Daniel's account ID.
-- **Sprint** — if the ticket's `customfield_10007` doesn't already include the current sprint ID, set `customfield_10007` to the numeric sprint ID.
-- (Assignee + sprint can be combined into one `editJiraIssue` call, and folded into the Step 2 edit if that one ran.)
-- **Status** — if not already `In Progress`, call `getTransitionsForJiraIssue`, find the transition whose target is `In Progress`, and call `transitionJiraIssue` with that transition ID.
+Each step prints one line (`assignee: already …`, `sprint: added to …`, `status: To Do → In Progress`) and the last line states the resulting state; copy them into the Step 5 report. Running it again makes no writes. `cc-jira start <KEY> --dry-run` prints the writes without making them.
 
-Skip any change that's already correct — don't make no-op edits.
+### Step 4: If `cc-jira` is missing or exits non-zero
+
+Use the exit code. `2` (status not reachable) is reported to Daniel as above, not worked around. For anything else (not on `PATH`, `3` credentials not set, `4`, `5`, `1`), do by hand, with the Atlassian MCP, only what `cc-jira` said was not applied; never decode a token from the keychain or from `acli`:
+
+- **Sprint:** `searchJiraIssuesUsingJql` with `cloudId`, `jql` `project = <PROJECT_KEY> AND sprint in openSprints() ORDER BY updated DESC`, `fields` `["customfield_10007"]`, `maxResults` 1; take the numeric sprint ID from the returned issue's `customfield_10007`. If no issue is returned, tell Daniel and skip the sprint.
+- **Assignee** — if not already Daniel, `editJiraIssue` with `assignee_account_id` set to Daniel's account ID. **Sprint** — if `customfield_10007` does not already include the current sprint ID, `editJiraIssue` with `customfield_10007` set to the numeric sprint ID (one call can set both, and can be folded into the Step 2 edit if that ran).
+- **Status** — if not already `In Progress`, `getTransitionsForJiraIssue`, find the transition whose target is `In Progress`, and `transitionJiraIssue` with its ID.
+
+Skip any change that is already correct — don't make no-op edits.
 
 ### Step 5: Report
 
@@ -223,12 +237,12 @@ Do not hand off while blocked on a question, when a check fails for a reason you
 
 ## Critical Rules
 
-- Atlassian MCP only for Jira; never silently switch workspaces. If SmartSense/MCP is unavailable, stop and tell the user (do not skip ahead to a plan that depends on ticket fields you could not read).
+- Atlassian MCP (plus `cc-ticket` in Step 1 and `cc-jira` in Step 3) only for Jira; never silently switch workspaces. If SmartSense/MCP is unavailable, stop and tell the user (do not skip ahead to a plan that depends on ticket fields you could not read).
 - Use the hardcoded cloud ID and Daniel's account ID — do not call `getAccessibleAtlassianResources` or `atlassianUserInfo`.
 - The `jira-ticket` skill is the source of truth for title/description format — read it rather than hardcoding the template here. Its `references/qa-steps-checklist.md` governs every QA Steps edit: Preconditions first, stage-runnable UI steps only, no duplicates of existing steps or linked TestRail cases.
 - Never overwrite existing ticket content with placeholders; reuse what's there and ask for anything genuinely missing.
 - Call out ticket reformatting, QA Steps additions and the plan as information; never wait for confirmation on them.
-- Set the sprint via `customfield_10007` with the numeric sprint ID.
+- Assignee, sprint and status go through `cc-jira start <KEY>` (Step 3); by hand only as the Step 4 fallback, with the sprint set via `customfield_10007` and the numeric sprint ID.
 - Only change fields that aren't already correct.
 - After ticket prep: investigate, ask only what only Daniel can answer, call out the plan, implement, hand off to `/push-branch`.
 - Do not guess product behavior or the change site. If unsure, ask — once, with everything batched, and light up the tab with `cc-report --severity attention`.
