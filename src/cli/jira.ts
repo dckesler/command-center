@@ -18,6 +18,7 @@ import {
   jiraRequest,
   redact,
 } from "../data/jira.ts"
+import { IssueNotFound, mrUrlOf, readIssue as readIssueData, sprintLabel, type Issue, type SprintRef } from "../data/jiraIssue.ts"
 
 const USAGE = `usage: cc-jira <command> <KEY> [options]
   KEY: a Jira key (LW-123); a branch name containing one works too
@@ -104,96 +105,22 @@ function ticketKey(text: string | undefined): string {
 // ---------------------------------------------------------------------------
 // reading a ticket
 
-interface User {
-  id: string
-  name: string
-}
-
-interface SprintRef {
-  id: number
-  name: string
-  state: string
-}
-
-interface Issue {
-  key: string
-  summary: string
-  type: string
-  status: string
-  assignee: User | null
-  sprints: SprintRef[]
-  testLeads: User[]
-  /** the Test Lead field holds a list, not a single user */
-  testLeadIsList: boolean
-  labels: string[]
-  parent: string | null
-  links: string[]
-  /** ADF document, null when empty */
-  description: unknown
-}
-
 interface RawUser {
   accountId?: string
   displayName?: string
 }
 
-function toUser(u: RawUser | null | undefined): User | null {
-  return u?.accountId ? { id: u.accountId, name: u.displayName ?? u.accountId } : null
-}
-
-interface RawIssue {
-  key: string
-  fields: Record<string, unknown>
-}
-
+/** The shared reader (src/data/jiraIssue.ts), with its "not found" turned into this CLI's exit code 4. */
 async function readIssue(key: string): Promise<Issue> {
-  const cfg = config().jira
-  const fields = ["summary", "status", "issuetype", "assignee", cfg.sprintField, cfg.testLeadField, "labels", "parent", "issuelinks", "description"]
-  let raw: RawIssue
   try {
-    raw = (await jiraRequest("GET", `/rest/api/3/issue/${key}?fields=${fields.join(",")}`)).data as RawIssue
+    return await readIssueData(key)
   } catch (err) {
-    if (err instanceof JiraHttpError && err.status === 404) throw new Fail(4, `${key}: not found (or this account cannot see it)`)
+    if (err instanceof IssueNotFound) throw new Fail(4, err.message)
     throw err
   }
-  const f = raw.fields
-  const testLeadRaw = f[cfg.testLeadField]
-  const parent = f.parent as { key: string; fields?: { summary?: string; issuetype?: { name?: string } } } | null | undefined
-  const links = ((f.issuelinks ?? []) as {
-    type: { inward: string; outward: string }
-    inwardIssue?: { key: string; fields?: { status?: { name?: string } } }
-    outwardIssue?: { key: string; fields?: { status?: { name?: string } } }
-  }[]).map((l) => {
-    const other = l.outwardIssue ?? l.inwardIssue
-    const verb = l.outwardIssue ? l.type.outward : l.type.inward
-    return `${verb} ${other?.key ?? "?"}${other?.fields?.status?.name ? ` (${other.fields.status.name})` : ""}`
-  })
-  return {
-    key: raw.key,
-    summary: String(f.summary ?? ""),
-    type: (f.issuetype as { name?: string } | undefined)?.name ?? "?",
-    status: (f.status as { name?: string } | undefined)?.name ?? "?",
-    assignee: toUser(f.assignee as RawUser | null),
-    sprints: ((f[cfg.sprintField] ?? []) as SprintRef[]).map((s) => ({ id: s.id, name: s.name, state: s.state })),
-    testLeads: (Array.isArray(testLeadRaw) ? testLeadRaw : [testLeadRaw]).map((u) => toUser(u as RawUser | null)).filter((u): u is User => u !== null),
-    testLeadIsList: Array.isArray(testLeadRaw),
-    labels: (f.labels ?? []) as string[],
-    parent: parent ? `${parent.key}${parent.fields?.summary ? ` ${parent.fields.summary}` : ""}${parent.fields?.issuetype?.name ? ` (${parent.fields.issuetype.name})` : ""}` : null,
-    links,
-    description: f.description ?? null,
-  }
-}
-
-/** The merge request URL on a `Merge Request: <url>` line of the description, if any. */
-function mrUrlOf(description: unknown): string | null {
-  return adfText(description).match(/Merge Request:\s*(https?:\/\/\S+)/i)?.[1] ?? null
 }
 
 const activeSprints = (issue: Issue) => issue.sprints.filter((s) => s.state === "active")
-
-function sprintLabel(issue: Issue): string {
-  return issue.sprints.length === 0 ? "none" : issue.sprints.map((s) => (s.state === "active" ? s.name : `${s.name} (${s.state})`)).join(", ")
-}
 
 function resultState(issue: Issue): string {
   const act = activeSprints(issue)

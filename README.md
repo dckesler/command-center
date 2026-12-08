@@ -120,7 +120,7 @@ Resolution order: environment variable → `config.json` → default.
 | `relay.tabs` | `CC_RELAY_TABS` (comma-separated) | `[]` | tab ids (`todos`, `calendar`, `tickets`, `review`, …) whose forward/drop verdicts are applied when `relay.mode` is `on` |
 | `repos` | | `{}` | alias → path; overrides the mkpanes registry when non-empty |
 
-The shell skills (`cc-report`, `cc-mail`, `cc-central`, `cc-instruct`, `cc-inbox`, `cc-mrs`, `cc-mr`, `cc-project`, `cc-jira`, `cc-review`, `cc-hub`, `cc-todo`, `cc-snapshot`, `cc-restore`,
+The shell skills (`cc-report`, `cc-mail`, `cc-central`, `cc-instruct`, `cc-inbox`, `cc-mrs`, `cc-mr`, `cc-project`, `cc-jira`, `cc-ticket`, `cc-review`, `cc-hub`, `cc-todo`, `cc-snapshot`, `cc-restore`,
 `start-project`, `project-task`) and
 `hooks/agent-event.sh` read the same file with `jq`, so one config drives both the TUI
 and the agents it launches. `bun run doctor` reports what is missing.
@@ -537,7 +537,7 @@ worktree is gone and the Command Center dev session's agent are skipped with a n
 ```
 src/            TUI (OpenTUI/React), data layer, hub agents and their specs
 src/dash/       cc-dash — the per-project dashboard TUI (own entrypoint, reuses the data layer)
-src/cli/        bun entrypoints behind shell skills (todo.ts ← cc-todo, inbox.ts ← cc-inbox, mrs.ts ← cc-mrs, mr.ts ← cc-mr, project.ts ← cc-project, jira.ts ← cc-jira, review.ts ← cc-review, snapshot.ts ← cc-snapshot/cc-restore)
+src/cli/        bun entrypoints behind shell skills (todo.ts ← cc-todo, inbox.ts ← cc-inbox, mrs.ts ← cc-mrs, mr.ts ← cc-mr, project.ts ← cc-project, jira.ts ← cc-jira, ticket.ts ← cc-ticket, review.ts ← cc-review, snapshot.ts ← cc-snapshot/cc-restore)
 src/config.ts   config loader (defaults ← config.json ← env)
 skills/         first-party agent skills; `bun run skills sync` links them into ~/.agents/skills and ~/.claude/skills
 tmux/           command-center.tmux — status rows (windows / gap / session tabs) and keys; cc-session numbers sessions (hubs pinned at 1, 2) and draws the tab row

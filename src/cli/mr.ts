@@ -27,6 +27,7 @@ import {
   type ProjectRef,
 } from "../data/gitlab.ts"
 import { getTicketsByKeys } from "../data/jira.ts"
+import { fmtStatus, type StatusReport } from "../data/mrStatus.ts"
 import { ageOf, fetchDiscussions, isBotAuthor, threadsFromDiscussions, type GlabDiscussion, type GlabNote, type ThreadSummary } from "../data/mrs.ts"
 import { ticketKeyFromBranch } from "../data/worktrees.ts"
 
@@ -260,56 +261,6 @@ function tailLog(raw: string, lines = 40): string[] {
 
 // ---------------------------------------------------------------------------
 // status
-
-interface StatusReport {
-  iid: number
-  title: string
-  url: string
-  state: string
-  draft: boolean
-  sha: string
-  sourceBranch: string
-  targetBranch: string
-  pipeline: { id: number; status: string; sha: string; source: string; url: string } | null
-  detailedMergeStatus: string | null
-  hasConflicts: boolean
-  blockingDiscussionsResolved: boolean | null
-  approvals: MrApprovals | null
-  threads: { open: number; human: number; bot: number; newestHumanAge: string | null; items: ThreadSummary[] } | null
-  jira: { key: string; status: string } | null
-}
-
-function fmtApprovals(a: MrApprovals | null): string {
-  if (!a) return "?"
-  const got = a.required - a.left
-  return `${got}/${a.required}${a.by.length ? ` (${a.by.join(", ")})` : ""}`
-}
-
-function fmtThreads(t: StatusReport["threads"]): string {
-  if (!t) return "?"
-  if (t.open === 0) return "0"
-  const parts: string[] = []
-  if (t.human) parts.push(`${t.human} human${t.newestHumanAge ? ` ${t.newestHumanAge}` : ""}`)
-  if (t.bot) parts.push(`${t.bot} bot`)
-  return `${t.open} open (${parts.join(", ")})`
-}
-
-function fmtStatus(r: StatusReport): string {
-  const ci = r.pipeline ? `${r.pipeline.status}(${short(r.pipeline.sha)})` : "none"
-  const parts = [
-    `!${r.iid}`,
-    r.state,
-    `draft=${r.draft ? "yes" : "no"}`,
-    `sha=${short(r.sha)}`,
-    `ci=${ci}`,
-    `merge=${r.detailedMergeStatus ?? "?"}`,
-    `conflicts=${r.hasConflicts ? "yes" : "no"}`,
-    `approvals=${fmtApprovals(r.approvals)}`,
-    `threads=${fmtThreads(r.threads)}`,
-  ]
-  if (r.jira) parts.push(`jira=${r.jira.status}`)
-  return parts.join(" ")
-}
 
 async function jiraStatus(branch: string): Promise<StatusReport["jira"]> {
   const key = ticketKeyFromBranch(branch)
