@@ -26,10 +26,13 @@
   },
 
   "jira": {
-    "$comment": "baseUrl for browse links and REST transitions. cloudId is what the Atlassian MCP tools need. sprintField is the custom field holding the sprint.",
+    "$comment": "baseUrl for browse links, REST transitions and cc-jira (also JIRA_BASE_URL). cloudId is what the Atlassian MCP tools need. sprintField is the custom field holding the sprint; testLeadField the Test Lead user picker. cc-jira puts tickets of sprintBoardProject into the active sprint of board sprintBoardId (also JIRA_SPRINT_BOARD_ID); tickets of other projects get that project's own open sprint.",
     "baseUrl": "https://your-site.atlassian.net",
     "cloudId": "",
-    "sprintField": "customfield_10007"
+    "sprintField": "customfield_10007",
+    "testLeadField": "customfield_11800",
+    "sprintBoardProject": "LW",
+    "sprintBoardId": 595
   },
 
   "model": "composer-2.5",

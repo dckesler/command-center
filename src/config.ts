@@ -56,6 +56,12 @@ export interface Config {
     cloudId: string
     /** custom field id holding the sprint */
     sprintField: string
+    /** custom field id of the Test Lead user picker (cc-jira qa-start) */
+    testLeadField: string
+    /** Jira project whose active sprint is the active sprint of the board below (cc-jira); other projects use their own open sprint */
+    sprintBoardProject: string
+    /** board id whose active sprint tickets of sprintBoardProject join (595 = the LW board) */
+    sprintBoardId: number
   }
   /** Cursor SDK model for the hub specialists and cloud agents */
   model: string
@@ -159,7 +165,7 @@ export const DEFAULTS: Config = {
     tmuxSession: null,
   },
   // No Jira site by default: browse links and REST transitions are disabled until set.
-  jira: { baseUrl: "", cloudId: "", sprintField: "customfield_10007" },
+  jira: { baseUrl: "", cloudId: "", sprintField: "customfield_10007", testLeadField: "customfield_11800", sprintBoardProject: "LW", sprintBoardId: 595 },
   model: "composer-2.5",
   central: { mode: "tmux", dir: join(DEFAULT_CONFIG_DIR, "central"), model: "" },
   projects: { exclude: ["command-center", "node_modules"], maxParallelTasks: 2, idleMinutes: 20 },
@@ -238,6 +244,9 @@ export function config(): Config {
       ...DEFAULTS.jira,
       ...file.jira,
       baseUrl: (env.JIRA_BASE_URL || file.jira?.baseUrl || DEFAULTS.jira.baseUrl).replace(/\/+$/, ""),
+      testLeadField: String(file.jira?.testLeadField || DEFAULTS.jira.testLeadField),
+      sprintBoardProject: String(file.jira?.sprintBoardProject || DEFAULTS.jira.sprintBoardProject),
+      sprintBoardId: Number(env.JIRA_SPRINT_BOARD_ID || file.jira?.sprintBoardId) || DEFAULTS.jira.sprintBoardId,
     },
     model: env.CC_MODEL || file.model || DEFAULTS.model,
     central: {

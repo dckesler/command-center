@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# cc-jira — the routine Jira steps of the ticket workflow as idempotent commands (see src/cli/jira.ts).
+# Uses $JIRA_EMAIL / $JIRA_API_TOKEN from the environment, nothing else.
+#
+#   cc-jira view|start|sprint|qa-start|pass-qa <KEY> | link-mr <KEY> <url>   [--dry-run] [--json]
+set -euo pipefail
+
+# Resolve the command-center checkout from this script's real location
+# (~/.local/bin/cc-jira is a symlink into the repo).
+SELF="$0"
+while [ -L "$SELF" ]; do
+  DIR="$(cd "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  case "$SELF" in /*) ;; *) SELF="$DIR/$SELF" ;; esac
+done
+REPO="$(cd "$(dirname "$SELF")/../.." && pwd)"
+
+BUN="$(command -v bun || true)"
+for c in "$HOME/.bun/bin/bun" /opt/homebrew/bin/bun /usr/local/bin/bun; do
+  [ -n "$BUN" ] && break
+  [ -x "$c" ] && BUN="$c"
+done
+if [ -z "$BUN" ]; then
+  echo "cc-jira: bun not found" >&2
+  exit 1
+fi
+
+exec "$BUN" run "$REPO/src/cli/jira.ts" "$@"

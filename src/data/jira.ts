@@ -316,3 +316,105 @@ export async function getTicketsByKeys(keys: string[]): Promise<Map<string, Tick
   }
   return result
 }
+
+// ---------------------------------------------------------------------------
+// REST client for cc-jira (src/cli/jira.ts)
+//
+// Credentials come only from $JIRA_EMAIL / $JIRA_API_TOKEN: no keychain, no
+// acli, no fallback. Nothing in this section returns or prints the token, the
+// email-and-token pair or an Authorization header; error text goes through
+// `redact` first.
+
+/** Result of looking for the Jira credentials and site in the environment and config. */
+export type JiraCreds = { ok: true; baseUrl: string } | { ok: false; missing: string }
+
+export function jiraCredsStatus(): JiraCreds {
+  if (!process.env.JIRA_EMAIL) return { ok: false, missing: "JIRA_EMAIL" }
+  if (!process.env.JIRA_API_TOKEN) return { ok: false, missing: "JIRA_API_TOKEN" }
+  const baseUrl = config().jira.baseUrl
+  if (!baseUrl) return { ok: false, missing: "jira.baseUrl (config.json) / JIRA_BASE_URL" }
+  return { ok: true, baseUrl }
+}
+
+/** Remove the token, the email and the base64 pair from text that may be shown. */
+export function redact(text: string): string {
+  const email = process.env.JIRA_EMAIL
+  const token = process.env.JIRA_API_TOKEN
+  let out = text.replace(/\bBasic\s+[A-Za-z0-9+/=_-]{12,}/g, "[redacted]")
+  if (email && token) out = out.split(Buffer.from(`${email}:${token}`).toString("base64")).join("[redacted]")
+  if (token) out = out.split(token).join("[redacted]")
+  if (email) out = out.split(email).join("[redacted]")
+  return out
+}
+
+/** A non-2xx answer from Jira: the status and Jira's own message, nothing else. */
+export class JiraHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly statusText: string,
+    readonly detail: string,
+  ) {
+    super(`HTTP ${status}${statusText ? ` ${statusText}` : ""}${detail ? `: ${detail}` : ""}`)
+  }
+}
+
+/** The request never got an answer (DNS, refused, timeout). */
+export class JiraNetworkError extends Error {}
+
+/** Jira's error body (`errorMessages`, `errors`, or the agile API's `message`) as one short line. */
+function errorDetail(raw: string): string {
+  let text = raw
+  try {
+    const body = JSON.parse(raw) as { errorMessages?: string[]; errors?: Record<string, string>; message?: string }
+    const parts = [
+      ...(body.errorMessages ?? []),
+      ...Object.entries(body.errors ?? {}).map(([field, msg]) => `${field}: ${msg}`),
+      ...(body.message ? [body.message] : []),
+    ]
+    text = parts.join("; ")
+  } catch {
+    text = /<\s*html/i.test(raw) ? "" : raw
+  }
+  text = redact(text).replace(/\s+/g, " ").trim()
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text
+}
+
+/** One Jira REST call. `path` starts with `/rest/…`. Throws JiraHttpError / JiraNetworkError. */
+export async function jiraRequest(method: string, path: string, body?: unknown): Promise<{ status: number; data: unknown }> {
+  const creds = jiraCredsStatus()
+  if (!creds.ok) throw new Error(`${creds.missing} is not set`)
+  const auth = Buffer.from(`${process.env.JIRA_EMAIL}:${process.env.JIRA_API_TOKEN}`).toString("base64")
+  let res: Response
+  try {
+    res = await fetch(`${creds.baseUrl}${path}`, {
+      method,
+      headers: {
+        Authorization: `Basic ${auth}`,
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    })
+  } catch (err) {
+    throw new JiraNetworkError(`could not reach Jira (${redact(err instanceof Error ? err.message : String(err))})`)
+  }
+  const raw = await res.text()
+  if (!res.ok) throw new JiraHttpError(res.status, res.statusText, errorDetail(raw))
+  if (!raw) return { status: res.status, data: null }
+  try {
+    return { status: res.status, data: JSON.parse(raw) }
+  } catch {
+    return { status: res.status, data: null }
+  }
+}
+
+/** Plain text of an Atlassian Document Format node (block nodes end a line). */
+export function adfText(node: unknown): string {
+  if (!node || typeof node !== "object") return ""
+  const n = node as { type?: string; text?: string; content?: unknown[] }
+  if (n.type === "text") return n.text ?? ""
+  if (n.type === "hardBreak") return "\n"
+  const inner = (n.content ?? []).map(adfText).join("")
+  return n.type && n.type !== "doc" && n.type !== "text" && n.content ? `${inner}\n` : inner
+}
