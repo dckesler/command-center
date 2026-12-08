@@ -603,18 +603,30 @@ function reportBinary(): string | null {
   return candidates.find(isExecutable) ?? null
 }
 
+/** How many characters the installed cc-report keeps (its TEXT_MAX), so the note is right before and after cc-report is updated. */
+function reportLimit(bin: string): number {
+  try {
+    const m = readFileSync(bin, "utf8").match(/^TEXT_MAX=(\d+)/m)
+    if (m) return Number(m[1])
+  } catch {
+    // unreadable: assume the old limit
+  }
+  return 160
+}
+
 async function cmdReport(p: Proj, args: Args): Promise<number> {
   const text = oneLine(oneArg(args, "report text"))
   const severity = args.values.get("--severity") ?? "info"
   if (!["info", "warn", "attention"].includes(severity)) throw new UsageError(`--severity must be info, warn or attention (got "${severity}")`)
   await cmdLog(p, text, "log")
   const line = `${p.name}: ${text}`
-  if (line.length > 160) console.log(`note: the report is ${line.length} characters; cc-report keeps the first 160`)
   const bin = reportBinary()
   if (!bin) {
     console.error(`cc-project: log line written, but cc-report was not found (PATH, ~/.local/bin) — nothing was reported upward`)
     return 3
   }
+  const limit = reportLimit(bin)
+  if (line.length > limit) console.log(`note: the report is ${line.length} characters; cc-report keeps the first ${limit}`)
   const res = spawnSync(bin, ["projects", "--severity", severity, line], { encoding: "utf8", cwd: process.cwd(), timeout: 30_000 })
   const out = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim()
   if (res.error || res.status !== 0) {

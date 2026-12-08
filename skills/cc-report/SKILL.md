@@ -31,7 +31,7 @@ Resolve the binary in this order: `cc-report` on `PATH`, then `~/.local/bin/cc-r
   - `tickets` | `epics` | `todos` | `email` | `cloud` | `central` — other Command Center tabs; only when Daniel asked.
   - Omitted: the default follows the rules above from your cwd and tmux window, so from the right place plain `cc-report "<summary>"` is correct.
 - **severity**: `info` (FYI), `warn` (degrading), `attention` (Daniel needed now)
-- **summary**: one line, max 160 characters. Lead with the ticket key, project name, or task title. No quotes of your last chat message. No markdown.
+- **summary**: one line; keep it as short as the message allows, but a question or blocker goes in whole (up to 1000 characters are kept; a project central's mail shows the first 400 and then points to the stored report). Lead with the ticket key, project name, or task title. No quotes of your last chat message. No markdown.
 
 Examples:
 

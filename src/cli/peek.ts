@@ -17,6 +17,7 @@ import { PROJECTS_DIR, TICKET_KEY, projectRootOf } from "../data/projects.ts"
 import { capturePaneText, listPeekTabs, type PeekTab } from "../data/peek.ts"
 import { classifyPane, paneLines, type PaneReading } from "../data/paneState.ts"
 import { projectSessionName } from "../data/tmux.ts"
+import { ellipsize } from "../data/reportText.ts"
 
 const USAGE = `usage: project-task --peek [<tab title>|--all] [--raw] [--lines N] [--json] [--project <name>]
 
@@ -111,11 +112,6 @@ function fmtAge(ms: number): string {
   return `${Math.floor(h / 24)}d`
 }
 
-function cut(text: string, max: number): string {
-  const t = text.replace(/\s+/g, " ").trim()
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t
-}
-
 function ageOf(iso: string, now: number): number {
   const t = Date.parse(iso)
   return Number.isNaN(t) ? 0 : now - t
@@ -132,7 +128,7 @@ function reportPart(tab: PeekTab, now: number): string {
   if (!r) return "no reports"
   const text = r.text.replace(new RegExp(`^${r.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`), "")
   const sev = r.severity === "info" ? "" : `(${r.severity}) `
-  return `report ${sev}${r.ts ? `${fmtAge(ageOf(r.ts, now))} ago` : "?"}: "${cut(text, REPORT_MAX)}"`
+  return `report ${sev}${r.ts ? `${fmtAge(ageOf(r.ts, now))} ago` : "?"}: "${ellipsize(text, REPORT_MAX)}"`
 }
 
 function statePart(tab: PeekTab, now: number, reading: PaneReading | null): string {
@@ -164,7 +160,7 @@ function panePart(reading: PaneReading | null): string | null {
     case "prompt":
       return `⚠ prompt: ${reading.text}`
     case "draft":
-      return `✎ draft: "${cut(reading.text, DRAFT_MAX)}" (mail waits behind it)`
+      return `✎ draft: "${ellipsize(reading.text, DRAFT_MAX)}" (mail waits behind it)`
     case "shell":
       return "pane: shell, no agent running"
     case "unknown":

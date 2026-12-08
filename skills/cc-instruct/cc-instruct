@@ -113,7 +113,7 @@ list_specialists() {
   if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
     echo "  (TUI process $pid is gone — instructions queue in the feed until it starts again)"
   fi
-  jq -r '.agents[] | "  \(.id | . + "            " | .[:12]) \(if .busy then "busy" elif .live then "idle" else "asleep" end | . + "       " | .[:7]) \(if .queued > 0 then "\(.queued) queued  " else "" end)\(if .lastReport then "last: " + .lastReport else "" end)"' "$HUB" 2>/dev/null
+  jq -r '.agents[] | "  \(.id | . + "            " | .[:12]) \(if .busy then "busy" elif .live then "idle" else "asleep" end | . + "       " | .[:7]) \(if .queued > 0 then "\(.queued) queued  " else "" end)\(if .lastReport then "last: " + (if (.lastReport | length) > 160 then .lastReport[:159] + "…" else .lastReport end) else "" end)"' "$HUB" 2>/dev/null
   echo "  (asleep = no session yet; a specialist starts on its first event or instruction — that is normal, not a fault)"
 }
 

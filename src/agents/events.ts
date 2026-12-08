@@ -39,6 +39,7 @@ import { currentSnapshot, instructSpecialist, isAgentLive, reportToCentral, send
 import { centralMode } from "../data/central.ts"
 import { RELAY_REPORT_MAX, routeEvent, type RelayKind } from "./relayRules.ts"
 import { logShadowLine, logShadowRun } from "../data/relayShadow.ts"
+import { REPORT_STORE_MAX, cutChars } from "../data/reportText.ts"
 
 /**
  * Autonomous event sources. Two feeds produce per-tab "[event digest]"
@@ -352,7 +353,7 @@ function drainFeed(): void {
     // Explicit cc-report lines are addressed to a tab. Accept them from any
     // cwd so a brand-new agent can report before its worktree is on the board.
     if (event.event === "report") {
-      const text = (event.text || event.summary || "").replace(/\s+/g, " ").trim()
+      const text = cutChars((event.text || event.summary || "").replace(/\s+/g, " ").trim(), REPORT_STORE_MAX)
       if (!text) continue
       const tab = reportTab(event.to, event.dir)
       const severity: InboxSeverity =

@@ -1,6 +1,7 @@
 import { config } from "../config.ts"
 import { FOCUS_CADENCE_MS, FOCUS_MAX } from "../data/todos.ts"
 import type { InboxSeverity } from "../data/inbox.ts"
+import { REPORT_STORE_MAX, cutChars } from "../data/reportText.ts"
 
 /**
  * Deterministic relay router: decides per event line, with ordered rules and
@@ -44,8 +45,8 @@ export interface RouteDecision extends Classification {
   action: "forward" | "drop" | "specialist"
 }
 
-/** Forwarded reports may be longer than a specialist's 160-character one-liner. */
-export const RELAY_REPORT_MAX = 500
+/** Forwarded reports keep what an agent's cc-report kept: the stored-report bound. */
+export const RELAY_REPORT_MAX = REPORT_STORE_MAX
 
 interface Rule {
   id: string
@@ -193,7 +194,7 @@ export function classify(input: RelayInput): Classification {
     if (!(rule.kinds ?? ["event"]).includes(input.kind)) continue
     if (typeof rule.match === "function" ? !rule.match(line, input) : !rule.match.test(line)) continue
     if (rule.verdict !== "forward") return { verdict: rule.verdict, rule: rule.id }
-    const texts = (rule.template ? rule.template(line, input) : [line]).map((t) => clean(t).slice(0, RELAY_REPORT_MAX)).filter(Boolean)
+    const texts = (rule.template ? rule.template(line, input) : [line]).map((t) => cutChars(clean(t), RELAY_REPORT_MAX)).filter(Boolean)
     if (texts.length === 0) continue
     const severity = typeof rule.severity === "function" ? rule.severity(line, input) : (rule.severity ?? input.severity)
     return { verdict: "forward", rule: rule.id, severity, texts }

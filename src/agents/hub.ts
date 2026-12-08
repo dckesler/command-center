@@ -7,6 +7,7 @@ import { parseSlash } from "../data/skills.ts"
 import { config, statePath } from "../config.ts"
 import { centralDir, centralMode } from "../data/central.ts"
 import { sendMail } from "../data/mail.ts"
+import { REPORT_STORE_MAX, cutChars } from "../data/reportText.ts"
 import { readSavedHubAgents, saveHubAgent } from "../data/hubAgents.ts"
 import { emitAgents, getStore, resetStore, subscribeAgents, type ChatItem } from "./stores.ts"
 
@@ -262,17 +263,16 @@ export function sendSystem(id: string, text: string, onDone?: (finalText: string
   enqueue(id, { text, display: "info", onDone })
 }
 
-const REPORT_MAX = 160
 /** cc-mail cuts a message to this many characters; longer relayed reports are cut here with a pointer instead. */
 const MAIL_MAX = 400
 
 /**
- * Specialists report up; central's inbox delivers when it goes idle. A
- * specialist's tool call is cut to REPORT_MAX; the relay router passes a
- * larger `max` for the lines it forwards.
+ * Specialists report up; central's inbox delivers when it goes idle. The
+ * stored report keeps up to REPORT_STORE_MAX characters; only the cc-mail
+ * copy of a warn/attention report is cut (see mailBatchToCentral).
  */
-export function reportToCentral(from: string, severity: string, summary: string, max = REPORT_MAX): void {
-  const clipped = summary.replace(/\s+/g, " ").trim().slice(0, max)
+export function reportToCentral(from: string, severity: string, summary: string, max = REPORT_STORE_MAX): void {
+  const clipped = cutChars(summary.replace(/\s+/g, " ").trim(), max)
   if (!clipped) return // a specialist called the tool with nothing to say
   const entry = entries.get(from)
   if (entry) entry.lastReport = clipped
@@ -372,7 +372,7 @@ async function getAgent(entry: Entry): Promise<SdkAgent> {
     tools.report_to_central = {
       description:
         "One-line status for the central manager. Include the ticket key and what changed. " +
-        "Max ~160 characters. Do not quote the ticket agent's last message. " +
+        `One line, normally under 160 characters; a question or blocker that needs more may run to ${REPORT_STORE_MAX} (longer is cut). Do not quote the ticket agent's last message. ` +
         `severity: info (FYI), warn (degrading), attention (needs ${USER} now).`,
       inputSchema: {
         type: "object",
@@ -388,8 +388,8 @@ async function getAgent(entry: Entry): Promise<SdkAgent> {
       execute: (args) => {
         const severity = typeof args.severity === "string" ? args.severity : "info"
         entry.reportedInRun = true
-        const summary = String(args.summary ?? "").replace(/\s+/g, " ").trim().slice(0, REPORT_MAX)
-        if (summary) entry.runReports.push({ severity, summary })
+        const summary = String(args.summary ?? "").replace(/\s+/g, " ").trim()
+        if (summary) entry.runReports.push({ severity, summary: cutChars(summary, REPORT_STORE_MAX) })
         reportToCentral(entry.spec.id, severity, String(args.summary ?? ""))
         return "reported to central"
       },
@@ -558,7 +558,7 @@ function mailBatchToCentral(batch: Report[]): Promise<void> {
     for (let i = 0; i < batch.length; i++) {
       const r = batch[i]
       const severity = r.severity === "attention" ? "attention" : "warn"
-      const text = r.summary.length > MAIL_MAX ? `${r.summary.slice(0, MAIL_MAX - 40)}… (cut; full text in cc-inbox)` : r.summary
+      const text = r.summary.length > MAIL_MAX ? `${cutChars(r.summary, MAIL_MAX - 40)}… (cut; full text in cc-inbox)` : r.summary
       const res = await sendMail({ dir }, text, { from: r.from, severity, noWake: i < batch.length - 1 })
       if (!res.ok) console.warn(`central mail failed: ${res.message}`)
     }

@@ -32,7 +32,7 @@ reports into `LOG.md`. The live inbox keeps the newest few thousand lines; older
 `inbox-archive.jsonl`, which only `--all --archive` reads. For tabs switched on in the relay
 router (`relay.tabs`), routine reports (calendar reminders, focus checks, ticket and CI changes,
 agent `cc-report` lines) are forwarded here directly instead of being reworded by a specialist;
-they look the same and may be a little longer than 160 characters.
+they look the same. Reports are kept whole (up to 1000 characters); cc-inbox prints them whole.
 
 Line format: `HH:MM !! from: text` — `!!` attention, ` !` warn, blank info. Reports from
 other days carry a `M/D` prefix.
