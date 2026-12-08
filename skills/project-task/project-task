@@ -9,6 +9,8 @@
 #   project-task --repo <alias|path> "<title>" "<task>"            worktree tab, branch derived
 #   project-task --message "<title>" "<text>"                      message a task tab's agent (via cc-mail)
 #   project-task --list                                            list task tabs of the project
+#   project-task --peek [<tab title>|--all] [--raw] [--lines N] [--json]
+#                                                                  one line per task tab: hook state, last report, waiting mail, ⚠ prompt
 #
 # Options:
 #   --project <name>  project directory name; default: the project owning $PWD or the tmux session
@@ -59,7 +61,7 @@ ACTION="open"
 ARGS=()
 
 usage() {
-  sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
 while [ $# -gt 0 ]; do
@@ -72,6 +74,7 @@ while [ $# -gt 0 ]; do
     --from) FROM="${2:-}"; shift 2 ;;
     --message) ACTION="message"; shift ;;
     --list) ACTION="list"; shift ;;
+    --peek) ACTION="peek"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) ARGS+=("$1"); shift ;;
   esac
@@ -107,6 +110,26 @@ fi
 
 DIR="$PROJECTS_DIR/$PROJECT"
 [ -d "$DIR" ] || { echo "project-task: no project directory $DIR" >&2; exit 1; }
+
+# --peek: the logic is src/cli/peek.ts in the command-center checkout (it reads panes, never types).
+# It runs before the session check so it can say itself that the session is down.
+if [ "$ACTION" = "peek" ]; then
+  PT_SELF="$0"
+  while [ -L "$PT_SELF" ]; do
+    PT_SELF_DIR="$(cd "$(dirname "$PT_SELF")" && pwd)"
+    PT_SELF="$(readlink "$PT_SELF")"
+    case "$PT_SELF" in /*) ;; *) PT_SELF="$PT_SELF_DIR/$PT_SELF" ;; esac
+  done
+  PT_REPO="$(cd "$(dirname "$PT_SELF")/../.." && pwd)"
+  BUN="$(command -v bun || true)"
+  for c in "$HOME/.bun/bin/bun" /opt/homebrew/bin/bun /usr/local/bin/bun; do
+    [ -n "$BUN" ] && break
+    if [ -x "$c" ]; then BUN="$c"; fi
+  done
+  [ -n "$BUN" ] || { echo "project-task: bun not found" >&2; exit 1; }
+  exec "$BUN" run "$PT_REPO/src/cli/peek.ts" --project "$PROJECT" ${ARGS[@]+"${ARGS[@]}"}
+fi
+
 SESSION="$(printf '%s' "$PROJECT" | tr ':.' '--')"
 if ! "$TMUX_BIN" has-session -t "=$SESSION" 2>/dev/null; then
   echo "project-task: project session \"$SESSION\" is not running — run: start-project $PROJECT" >&2

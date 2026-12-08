@@ -54,6 +54,29 @@ They arrive in your chat as `[report HH:MM] (severity) <title>: <text>` and are 
 4. "MR ready for review" → pass upward once with `--severity attention` (Daniel's review is a gate; the ticket stays In Progress). When Daniel tells you he posted an MR for review → relay it with `--message` so the worker moves the ticket to Code Review — never move it yourself, never without his message. "MR merged / ticket Done" → run the `wrap-up` skill for that tab (worktree removed, tab closed), cc-project tick the step, cc-project log it, start the next step.
 5. When a task finishes, send `cc-project report "<title> done — <one line>"` and start the next unblocked step from the Plan (keep `projects.maxParallelTasks` tabs busy).
 
+## Checking on a worker: `--peek`
+
+Before you capture a tab's pane by hand, run `project-task --peek` (it never types; `tmux capture-pane` is the only thing it runs against a pane). One line per task tab:
+
+```text
+SSONE-638 | wt smartsense-one-skeleton@SSONE-638 | working 13m | report 12m ago: "progress — MR !644 is green…" | mail 1 waiting 3m | ⚠ prompt: Run this command? git push origin HEAD  [y / tab / esc or n]
+```
+
+Fields, in order, each left out when it does not apply: the tab title; the ticket key and worktree (`wt <repo>@<branch>`); the agent's hook state and how long it has been in it (`working 13m`, `idle 2h`, `ended 9m`, `no state recorded`; a note such as `(pane looks idle)` or `(pane looks busy)` appears when the hook state and the pane disagree); the tab's newest `cc-report` and its age (severity shown unless `info`; cut to 140 characters); `mail N waiting <age>` for undelivered cc-mail (`dir shared with central` when the tab runs in the project directory, whose mailbox the central agent shares); and a pane reading:
+
+- `⚠ prompt: <text>` — the last 15 lines of the agent's pane show a permission prompt (`Run this command?`, `Write to this file?`, …), an AskQuestion form, a plan approval (`Ready to build?`), a mode switch, the workspace-trust box, or a menu or `[y/n]` waiting for a key. The text is the prompt line plus the command or file it is about. The worker cannot continue until someone answers it in that pane; if it is not something the plan lets you decide, tell Daniel which tab.
+- `✎ draft: "<text>"` — unsent text in the agent's input box. cc-mail never types over it, so mail waits for the worker's next turn.
+- `pane: shell, no agent running` — the worker's agent exited and left a shell; `pane: no agent UI recognised` — unreadable, use `--raw`.
+
+```bash
+project-task --peek                          # every task tab (same as --all)
+project-task --peek "<tab title>"            # one tab; exact title, else prefix or substring, also a ticket key
+project-task --peek "<tab title>" --raw      # plus the last 40 pane lines (--lines N to change); only when the summary is not enough
+project-task --peek --json                   # the same facts as JSON
+```
+
+An unknown or ambiguous title lists the tabs that exist and exits 1; a project whose tmux session is not running exits 1 too. Capture a pane yourself only when `--peek --raw` does not show what you need.
+
 ## Other commands
 
 ```bash
