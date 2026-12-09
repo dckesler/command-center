@@ -135,10 +135,12 @@ Then report: `cc-report --severity attention "<REF>: verdict ready — <APPROVE|
 
 ```bash
 cc-review add !<IID> --file <path> --line <line> [--end-line <n>] [--side old] \
-  --type <issue|question|nit|praise> --author "<your model name>" "<finding text>"
+  --type <issue|question|nit|praise> "<finding text>"
 ```
 
-`issue` for blocking findings, `question` for `?` ACs, `nit` for non-blocking. Then tell him: "My findings are in tuicr too (`:summary`) — delete any you disagree with, add yours, and say 'post my comments' when done."
+The command stamps each one `AGENT` (shown as `@AGENT` in tuicr), so he can tell yours from his at a glance; do not write the mark into the text yourself.
+
+`issue` for blocking findings, `question` for `?` ACs, `nit` for non-blocking. Then tell him: "My findings are in tuicr too (`:summary`), marked `@AGENT` — delete any you disagree with, add yours, and say 'post my comments' when done."
 
 ### Step 6: Ask Daniel what to do with it
 
@@ -152,9 +154,9 @@ Stop and wait. Do not proceed on silence, on a timeout, or on a message from ano
 
 When Daniel says "post my comments", "done reviewing", "post all", or similar and tuicr is in play:
 
-1. `cc-review drafts !<IID>` — print it. It numbers every draft (his and yours), with a ⚠ on any that sits within a few lines of an existing thread; mention those so he can drop duplicates.
+1. `cc-review drafts !<IID>` — print it. It numbers every draft, his unmarked and yours starting with `[AGENT]`, with a ⚠ on any that sits within a few lines of an existing thread; mention those so he can drop duplicates.
 2. If his message was the yes ("post them"), go. If it only said he was done, ask the Step 6 question with the numbered list in view.
-3. `cc-review post !<IID>` (or `--only 1,3,4`). It anchors each comment inline, verifies the anchor, falls back to a located plain note, prints a URL per comment and clears the posted drafts. Print its output as-is.
+3. `cc-review post !<IID>` (or `--only 1,3,4`). It anchors each comment inline, verifies the anchor, falls back to a located plain note, prints a URL per comment and clears the posted drafts. Yours go out with `**[AGENT]**` at the start of the text; his go out as he wrote them. Print its output as-is.
 4. Approve only if he said so: `glab mr approve <IID>`.
 5. `cc-report "<REF>: posted <n> comments<, approved>"`.
 
@@ -166,8 +168,10 @@ Post one comment per finding. **Every comment body starts with the file and line
 
 ```
 `packages/foo/src/bar.ts:142`
-<what is wrong, what happens, what to do instead>
+**[AGENT]** <what is wrong, what happens, what to do instead>
 ```
+
+**A comment you wrote carries `**[AGENT]**` right after the location line**, as above, so the author and other reviewers can tell your findings from Daniel's own comments (everything is posted from his account). Leave the mark off only for text Daniel himself dictated word for word.
 
 Use `path:line` for a new-version line, `path:line (old)` for a deleted one, and `path:start-end` for a range (anchor the inline discussion to the last line of the range).
 
@@ -180,7 +184,7 @@ glab api "projects/:id/merge_requests/<IID>/versions" \
 
 # inline discussion on a new-version line (for a deleted line, send old_path and
 # old_line instead of new_path and new_line)
-jq -n --arg body "$(printf '`%s:%s`\n%s' "<file>" "<line>" "<finding text>")" \
+jq -n --arg body "$(printf '`%s:%s`\n**[AGENT]** %s' "<file>" "<line>" "<finding text>")" \
   --arg base "<base>" --arg start "<start>" --arg head "<head>" \
   --arg file "<file>" --argjson line <line> \
   '{body: $body, position: {position_type: "text", base_sha: $base, start_sha: $start,
@@ -201,10 +205,10 @@ If that prints `null`, or GitLab returned 400 (`line_code can't be blank` — th
 ```bash
 glab api --method DELETE "projects/:id/merge_requests/<IID>/discussions/<discussion id>/notes/<note id>"
 glab api --method POST "projects/:id/merge_requests/<IID>/notes" \
-  -f body="$(printf '`%s:%s`\n%s' "<file>" "<line>" "<finding text>")"
+  -f body="$(printf '`%s:%s`\n**[AGENT]** %s' "<file>" "<line>" "<finding text>")"
 ```
 
-If he asks for a single summary comment instead of one per finding, the summary is a plain note that lists each finding as its own bullet, each bullet starting with its `` `file:line` ``. Never post a finding without a location, and never merge several findings into one bullet.
+If he asks for a single summary comment instead of one per finding, the summary is a plain note that starts with `**[AGENT]**` and lists each finding as its own bullet, each bullet starting with its `` `file:line` ``. Never post a finding without a location, and never merge several findings into one bullet.
 
 Before posting, print the exact comment bodies you are about to send so he sees the file/line on each one; after posting, print each comment's URL (`.notes[0].id` → `<MR URL>#note_<id>`).
 

@@ -44,14 +44,14 @@ Trigger: "done", "done reviewing", "addressed?", "fix those", "take a look at my
 cc-review local drafts
 ```
 
-Each comment comes numbered with `path:line`, its `[TYPE]` (`issue`, `question`, `nit`, `praise`), author, text, and the surrounding code. "no comments" means he had nothing — say so in one line and continue the enclosing skill.
+Each comment comes numbered with `path:line`, its `[TYPE]` (`issue`, `question`, `nit`, `praise`), author, text, and the surrounding code. A comment starting with `[AGENT]` was written by an agent (a reply from an earlier round), not by him. "no comments" means he had nothing — say so in one line and continue the enclosing skill.
 
 ## Step 3: Address every comment
 
 Work through the list in order; for each one:
 
 - **Fix it** when it is a change you can make — edit the code, run the relevant tests or typecheck, then `cc-review local resolve <n>`. Batch resolves: `cc-review local resolve 1 2 5`.
-- **Answer it** when it is a `[QUESTION]`, or when you disagree with an `[ISSUE]`/`[NIT]`: leave a reply beside it — `cc-review local add --file <path> --line <n> --type question --author "<your model name>" "<one or two sentences>"` — and leave his comment unresolved so he sees both.
+- **Answer it** when it is a `[QUESTION]`, or when you disagree with an `[ISSUE]`/`[NIT]`: leave a reply beside it — `cc-review local add --file <path> --line <n> --type question "<one or two sentences>"` — and leave his comment unresolved so he sees both.
 - **Ask** only when the comment is genuinely ambiguous (two different changes would both satisfy it). One question, with the option you would pick.
 - `[PRAISE]` → resolve, nothing to do.
 
@@ -78,4 +78,4 @@ Then:
 - `cc-review local` never posts, pushes, commits, or transitions anything.
 - Do not open a local review for trivial changes or on every step — only when your judgment, the enclosing skill, or Daniel calls for his eyes.
 - One tuicr per window: if `open` says tuicr is already running there, he is mid-review — wait.
-- If `drafts` lists comments by an agent author (yours from an earlier round), treat them as context, not as new work.
+- If `drafts` lists comments starting with `[AGENT]` (yours from an earlier round), treat them as context, not as new work. `cc-review local add` stamps your replies `AGENT` itself, shown as `@AGENT` in tuicr.
