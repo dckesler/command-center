@@ -7,6 +7,7 @@
  * manages the repo's .tuicrignore (files hidden from the review diff).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { config, statePath } from "../config.ts"
 import { run } from "./exec.ts"
@@ -20,7 +21,68 @@ export interface Draft {
   side: "old" | "new"
   type: string
   author: string
+  /** written by an agent, not by the human reviewing (see isAgentAuthor) */
+  agent: boolean
   content: string
+}
+
+/** What an agent-written review comment is stamped with in tuicr and prefixed with on the MR. */
+export const AGENT_LABEL = "AGENT"
+
+let humanNames: Set<string> | null = null
+
+/**
+ * The author names tuicr gives the human's own comments: the `username` of
+ * tuicr's config, else its default "user". Any other author on a local draft
+ * is an agent, whatever name it used.
+ */
+function humanAuthors(): Set<string> {
+  if (humanNames) return humanNames
+  const names = new Set(["", "user"])
+  try {
+    const file = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "tuicr", "config.toml")
+    // top-level keys only: everything before the first [table]
+    const top = readFileSync(file, "utf8").split(/^\s*\[/m)[0]
+    const m = top.match(/^\s*username\s*=\s*["']([^"']*)["']/m)
+    if (m) names.add(m[1].trim().toLowerCase())
+  } catch {
+    /* no config: tuicr stamps "user" */
+  }
+  humanNames = names
+  return names
+}
+
+export function isAgentAuthor(author: string): boolean {
+  return !humanAuthors().has(author.trim().toLowerCase())
+}
+
+/**
+ * The author an agent's draft is stamped with: `AGENT`, or `AGENT (<name>)`
+ * when the agent names itself. The agent does not choose whether it is marked.
+ */
+export function agentAuthor(name?: string): string {
+  const who = (name ?? "").trim()
+  if (!who || !isAgentAuthor(who)) return AGENT_LABEL
+  if (who.toUpperCase().startsWith(AGENT_LABEL)) return who
+  return `${AGENT_LABEL} (${who})`
+}
+
+/** `[AGENT] ` in front of an agent-written draft in a list; nothing for the human's own. */
+function agentTag(d: Draft): string {
+  return d.agent ? `[${AGENT_LABEL}] ` : ""
+}
+
+/** ` — <name>` after a draft in a list: the human's username, or the name an agent gave beyond AGENT. */
+function whoOf(d: Draft): string {
+  if (!d.agent) return d.author ? ` — ${d.author}` : ""
+  const detail = d.author.replace(/^AGENT\b\s*/i, "").replace(/^\((.*)\)$/, "$1").trim()
+  return detail ? ` — ${detail}` : ""
+}
+
+/** "2 human, 3 AGENT" for a batch of drafts. */
+export function draftCounts(drafts: Draft[]): string {
+  const agent = drafts.filter((d) => d.agent).length
+  return `${drafts.length - agent} human, ${agent} ${AGENT_LABEL}`
 }
 
 export interface ExistingThread {
@@ -87,6 +149,7 @@ export async function readDraftsOf(repoPath: string, slug: string): Promise<{ sl
         side: c.side ?? "new",
         type: c.comment_type && c.comment_type !== "none" ? c.comment_type : "",
         author: c.author ?? "",
+        agent: isAgentAuthor(c.author ?? ""),
         content: c.content,
       }))
     return { slug, drafts }
@@ -152,11 +215,11 @@ async function withSession<T>(repoPath: string, iid: number, slug: string, work:
   }
 }
 
-/** Add a draft to the MR's tuicr session (how the agent puts its own findings in front of the human). */
+/** Add a draft to the MR's tuicr session (how the agent puts its own findings in front of the human). Always stamped AGENT. */
 export async function addDraft(
   repoPath: string,
   iid: number,
-  draft: { path?: string; line?: number; endLine?: number; side?: "old" | "new"; type?: string; author: string; content: string },
+  draft: { path?: string; line?: number; endLine?: number; side?: "old" | "new"; type?: string; author?: string; content: string },
 ): Promise<{ ok: boolean; message: string }> {
   const slug = await sessionSlug(repoPath, iid)
   if (!slug) return { ok: false, message: "cannot resolve the GitLab project from the origin remote" }
@@ -166,9 +229,9 @@ export async function addDraft(
 export async function addDraftNow(
   repoPath: string,
   slug: string,
-  draft: { path?: string; line?: number; endLine?: number; side?: "old" | "new"; type?: string; author: string; content: string },
+  draft: { path?: string; line?: number; endLine?: number; side?: "old" | "new"; type?: string; author?: string; content: string },
 ): Promise<{ ok: boolean; message: string }> {
-  const payload: Record<string, unknown> = { content: draft.content, username: draft.author }
+  const payload: Record<string, unknown> = { content: draft.content, username: agentAuthor(draft.author) }
   if (draft.type) payload.type = draft.type
   if (draft.path) payload.file = draft.path
   if (draft.line) payload.line = draft.line
@@ -363,13 +426,12 @@ export function snippetOf(repoPath: string, d: Draft, context = 2): string {
   return out.join("\n")
 }
 
-/** One local draft for the agent: location, type, author, text, then the code it points at. */
+/** One local draft for the agent: `[AGENT]` when an agent wrote it, location, type, author, text, then the code it points at. */
 export function fmtLocalDraft(repoPath: string, d: Draft, index: number): string {
   const type = d.type ? ` [${d.type.toUpperCase()}]` : ""
-  const who = d.author ? ` — ${d.author}` : ""
   const text = d.content.split("\n").map((l) => `     ${l}`).join("\n")
   const snippet = snippetOf(repoPath, d)
-  return `${index}. ${locationOf(d)}${type}${who}\n${text}${snippet ? `\n${snippet}` : ""}`
+  return `${index}. ${agentTag(d)}${locationOf(d)}${type}${whoOf(d)}\n${text}${snippet ? `\n${snippet}` : ""}`
 }
 
 // ---------------------------------------------------------------------------
@@ -435,18 +497,29 @@ export function locationOf(d: Draft): string {
   return `${d.path}:${range}${d.side === "old" ? " (old)" : ""}`
 }
 
-/** The MR comment body: `path:line` on the first line (type label when typed), then the text. */
+/**
+ * The MR comment body: `path:line` on the first line, then `[AGENT]` when an
+ * agent wrote it, the type label when typed, and the text. The human's own
+ * comments carry no author mark.
+ */
 export function bodyOf(d: Draft): string {
+  const agent = d.agent ? `**[${AGENT_LABEL}]** ` : ""
   const label = d.type ? `**[${d.type.toUpperCase()}]** ` : ""
-  if (!d.path) return `${label}${d.content}`.trim()
-  return `\`${locationOf(d)}\`\n${label}${d.content}`
+  // an agent that wrote the mark into its text itself does not get it twice
+  const content = d.agent ? d.content.replace(/^\s*(?:\*\*)?(?:\[AGENT\]|AGENT(?=\s*[:–—-]\s))(?:\*\*)?\s*[:–—-]?\s*/, "") : d.content
+  if (!d.path) return `${agent}${label}${content}`.trim()
+  return `\`${locationOf(d)}\`\n${agent}${label}${content}`
+}
+
+/** One line of a post preview: `[AGENT]` when an agent wrote it, location, type, the first line of the text. */
+export function previewOf(d: Draft): string {
+  return `${agentTag(d)}${locationOf(d)}${d.type ? ` [${d.type.toUpperCase()}]` : ""}: ${d.content.split("\n")[0].slice(0, 100)}`
 }
 
 export function fmtDraft(c: DraftCheck, index: number): string {
   const d = c.draft
   const type = d.type ? ` [${d.type.toUpperCase()}]` : ""
-  const who = d.author ? ` — ${d.author}` : ""
-  const head = `${index}. ${locationOf(d)}${type}${who}`
+  const head = `${index}. ${agentTag(d)}${locationOf(d)}${type}${whoOf(d)}`
   const text = d.content.split("\n").map((l) => `     ${l}`).join("\n")
   const near = c.near
     ? `\n     ⚠ near an existing ${c.near.resolved ? "resolved" : "open"} thread by ${c.near.author} at ${c.near.path}:${c.near.line}: ${c.near.body.split("\n")[0].slice(0, 80)}`

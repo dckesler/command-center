@@ -187,7 +187,8 @@ qa, tickets, epics, todos, email, cloud, calendar, grok.
   repo's `.tuicrignore` applied (seeded from `review.hideFiles`, never committed; "hide
   the docs while I review" → `cc-review hide 'docs/**'`). `c` comments a line, `v`+`c` a
   range, `:summary` lists drafts. The agent adds its own findings into the same session
-  (`cc-review add`, tagged with its model name) so you can delete the ones you disagree
+  (`cc-review add`, which stamps them `AGENT`: `@AGENT` in tuicr, `[AGENT]` in the draft list, and
+  `**[AGENT]**` at the start of the comment on the MR; yours carry no mark) so you can delete the ones you disagree
   with; "post my comments" → `cc-review drafts` (numbered, ⚠ near existing threads) and,
   on your yes, `cc-review post`: inline-anchored discussions with `` `path:line` `` and
   the comment type on the first line, verified after posting, URLs printed, drafts

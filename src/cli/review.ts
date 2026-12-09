@@ -15,12 +15,14 @@ import { flagTmux } from "../data/tmux.ts"
 import {
   addDraft,
   addDraftNow,
+  agentAuthor,
   awaitLocalSession,
   checkDrafts,
   clearDrafts,
   clearDraftsOf,
   deleteDraft,
   deleteDraftOf,
+  draftCounts,
   existingThreads,
   fmtDraft,
   fmtLocalDraft,
@@ -31,6 +33,7 @@ import {
   localTuicrArgs,
   locationOf,
   postDrafts,
+  previewOf,
   readDrafts,
   readDraftsOf,
   readLocalState,
@@ -48,8 +51,8 @@ const USAGE = `usage (run inside the review worktree):
   cc-review post [<!iid>] [--only 1,3] [--keep] [--dry-run]
                                        post the drafts to the MR (inline where GitLab can anchor them), print URLs,
                                        then clear the drafts (--keep leaves them)
-  cc-review add [<!iid>] --file <path> --line <n> [--end-line <n>] [--side old|new] [--type <t>] --author <who> <text>
-                                       put a finding in front of the human as a tuicr draft
+  cc-review add [<!iid>] --file <path> --line <n> [--end-line <n>] [--side old|new] [--type <t>] [--author <model>] <text>
+                                       put a finding in front of the human as a tuicr draft, stamped AGENT
   cc-review hide <pattern> ...         add gitignore-style patterns to this repo's .tuicrignore (never committed)
   cc-review unhide <pattern> ...       remove patterns
   cc-review hidden                     list the active patterns
@@ -57,7 +60,12 @@ const USAGE = `usage (run inside the review worktree):
                                        the human reviews an agent's own local changes in tuicr; the agent addresses
                                        the comments in code, nothing is posted (cc-review local --help)
 
-<!iid> defaults to the open MR of the current branch.`
+<!iid> defaults to the open MR of the current branch.
+
+Comments an agent wrote are marked AGENT everywhere: \`@AGENT\` in tuicr, \`[AGENT]\` in drafts and the post preview, and
+\`**[AGENT]**\` at the start of the comment posted to the MR. The human's own comments carry no mark. A draft is the
+human's only when its author is the \`username\` of ~/.config/tuicr/config.toml (tuicr's default "user" without one);
+\`add\` stamps AGENT itself, and --author only adds the model's name beside it.`
 
 interface Target {
   repoPath: string
@@ -179,7 +187,7 @@ const LOCAL_USAGE = `usage (run inside the checkout the agent is working in):
                                        start tuicr on this branch's changes (commits since the branch point + uncommitted,
                                        by default) in this window's spare pane, widen it, and flag the window for the human
   cc-review local drafts [--json]      the comments the human left, numbered, with the code they point at
-  cc-review local add --file <path> --line <n> [--end-line <n>] [--side old|new] [--type <t>] --author <who> <text>
+  cc-review local add --file <path> --line <n> [--end-line <n>] [--side old|new] [--type <t>] [--author <model>] <text>
                                        reply beside a comment (pushback, a question) as a tuicr draft
   cc-review local resolve <n ...|all>  remove addressed comments so the next \`drafts\` shows only what is left
   cc-review local status               is tuicr open, how many comments, what scope
@@ -281,9 +289,9 @@ async function cmdLocalDrafts(argv: string[]): Promise<number> {
     console.log(`no comments in tuicr session ${session.slug}`)
     return 0
   }
-  console.log(`${read.drafts.length} comment${read.drafts.length === 1 ? "" : "s"} (session ${session.slug}):`)
+  console.log(`${read.drafts.length} comment${read.drafts.length === 1 ? "" : "s"} (${draftCounts(read.drafts)}; session ${session.slug}):`)
   read.drafts.forEach((d, i) => console.log(fmtLocalDraft(repoPath, d, i + 1)))
-  console.log("Address each in code, then: cc-review local resolve <n ...|all>. Reply beside one with cc-review local add.")
+  console.log("[AGENT] = an agent's earlier reply (context, not new work). Address each of the others in code, then: cc-review local resolve <n ...|all>. Reply beside one with cc-review local add.")
   return 0
 }
 
@@ -300,10 +308,10 @@ async function cmdLocalAdd(argv: string[]): Promise<number> {
   const type = flagValue(argv, "--type")
   const author = flagValue(argv, "--author")
   const text = allPositionals(argv).slice(-1)[0]
-  if (!author || !text) return fail("--author and the comment text are required")
+  if (!text) return fail("the comment text is required")
   const res = await addDraftNow(repoPath, session.slug, { path: file, line, endLine, side, type, author, content: text })
   if (!res.ok) return fail(res.message)
-  console.log(`draft added: ${file ? `${file}${line ? `:${line}` : ""}` : "(review)"}`)
+  console.log(`draft added as ${agentAuthor(author)}: ${file ? `${file}${line ? `:${line}` : ""}` : "(review)"}`)
   return 0
 }
 
@@ -395,10 +403,10 @@ async function cmdDrafts(argv: string[]): Promise<number> {
     console.log(`no drafts in tuicr for !${t.iid} (session ${loaded.slug})`)
     return 0
   }
-  console.log(`${loaded.checks.length} draft${loaded.checks.length === 1 ? "" : "s"} for !${t.iid} ${t.title}:`)
+  console.log(`${loaded.checks.length} draft${loaded.checks.length === 1 ? "" : "s"} (${draftCounts(loaded.checks.map((c) => c.draft))}) for !${t.iid} ${t.title}:`)
   loaded.checks.forEach((c, i) => console.log(fmtDraft(c, i + 1)))
   const open = loaded.threads.filter((th) => !th.resolved).length
-  console.log(`MR has ${loaded.threads.length} existing thread${loaded.threads.length === 1 ? "" : "s"} (${open} open). Post with: cc-review post !${t.iid} [--only 1,2]`)
+  console.log(`[AGENT] = written by an agent; unmarked = written by the human. MR has ${loaded.threads.length} existing thread${loaded.threads.length === 1 ? "" : "s"} (${open} open). Post with: cc-review post !${t.iid} [--only 1,2]`)
   return 0
 }
 
@@ -419,9 +427,10 @@ async function cmdPost(argv: string[]): Promise<number> {
     return 0
   }
   const dryRun = argv.includes("--dry-run")
-  console.log(`${dryRun ? "would post" : "posting"} ${drafts.length} comment${drafts.length === 1 ? "" : "s"} to !${t.iid} ${t.url}`)
+  console.log(`${dryRun ? "would post" : "posting"} ${drafts.length} comment${drafts.length === 1 ? "" : "s"} (${draftCounts(drafts)}) to !${t.iid} ${t.url}`)
   if (dryRun) {
-    for (const d of drafts) console.log(`- ${locationOf(d)}${d.type ? ` [${d.type.toUpperCase()}]` : ""}: ${d.content.split("\n")[0].slice(0, 100)}`)
+    for (const d of drafts) console.log(`- ${previewOf(d)}`)
+    console.log("[AGENT] comments are posted with **[AGENT]** at the start of the text; the others carry no author mark.")
     return 0
   }
   const results = await postDrafts(t.repoPath, t.iid, t.url, drafts)
@@ -429,7 +438,7 @@ async function cmdPost(argv: string[]): Promise<number> {
   for (const r of results) {
     if (!r.ok) failed++
     const mark = r.ok ? (r.anchored ? "✓" : "~") : "✗"
-    console.log(`${mark} ${locationOf(r.draft)} — ${r.message}${r.url ? ` ${r.url}` : ""}`)
+    console.log(`${mark} ${r.draft.agent ? "[AGENT] " : ""}${locationOf(r.draft)} — ${r.message}${r.url ? ` ${r.url}` : ""}`)
   }
   if (failed === 0 && !argv.includes("--keep")) {
     if (only) {
@@ -458,10 +467,10 @@ async function cmdAdd(argv: string[]): Promise<number> {
   const author = flagValue(argv, "--author")
   const positionals = allPositionals(argv)
   const text = positionals.filter((p) => !parseIid(p)).slice(-1)[0]
-  if (!author || !text) return fail("--author and the comment text are required")
+  if (!text) return fail("the comment text is required")
   const res = await addDraft(t.repoPath, t.iid, { path: file, line, endLine, side, type, author, content: text })
   if (!res.ok) return fail(res.message)
-  console.log(`draft added for !${t.iid}: ${file ? `${file}${line ? `:${line}` : ""}` : "(review)"}`)
+  console.log(`draft added for !${t.iid} as ${agentAuthor(author)}: ${file ? `${file}${line ? `:${line}` : ""}` : "(review)"}`)
   return 0
 }
 
