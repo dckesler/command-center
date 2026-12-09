@@ -59,7 +59,7 @@ They arrive in your chat as `[report HH:MM] (severity) <title>: <text>` and are 
 Before you capture a tab's pane by hand, run `project-task --peek` (it never types; `tmux capture-pane` is the only thing it runs against a pane). One line per task tab:
 
 ```text
-SSONE-638 | wt smartsense-one-skeleton@SSONE-638 | working 13m | report 12m ago: "progress — MR !644 is green…" | mail 1 waiting 3m | ⚠ prompt: Run this command? git push origin HEAD  [y / tab / esc or n]
+SSONE-123 | wt example-repo@SSONE-123 | working 13m | report 12m ago: "progress — MR !456 is green…" | mail 1 waiting 3m | ⚠ prompt: Run this command? git push origin HEAD  [y / tab / esc or n]
 ```
 
 Fields, in order, each left out when it does not apply: the tab title; the ticket key and worktree (`wt <repo>@<branch>`); the agent's hook state and how long it has been in it (`working 13m`, `idle 2h`, `ended 9m`, `no state recorded`; a note such as `(pane looks idle)` or `(pane looks busy)` appears when the hook state and the pane disagree); the tab's newest `cc-report` and its age (severity shown unless `info`; cut to 140 characters); `mail N waiting <age>` for undelivered cc-mail (`dir shared with central` when the tab runs in the project directory, whose mailbox the central agent shares); and a pane reading:
