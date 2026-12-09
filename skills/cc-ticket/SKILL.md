@@ -28,14 +28,14 @@ Three parts, each only when it applies:
 
 ```
 == ticket ==
-LW-18494  Bug  [FE] (fix) - allow toggling off flags on list items that already have flags
-https://…/browse/LW-18494
-status: IN CODE REVIEW · assignee: Kesler, Daniel · sprint: 27C3-M
+LW-12345  Bug  [FE] (fix) - keep the selected filter after the page reloads
+https://…/browse/LW-12345
+status: IN CODE REVIEW · assignee: Kesler, Daniel · sprint: Sprint 12
 test lead: none · labels: test_plan_reviewed (test plan reviewed)
-parent: LW-18077 27C3 - Maintenance (Epic)
-links: MR https://gitlab.com/…/merge_requests/3890
+parent: LW-12000 Example epic (Epic)
+links: MR https://gitlab.com/…/merge_requests/1234
 description sections: Branch Id, Merge Request, Summary, Acceptance Criteria, Test Plan, QA Steps, Implementation Details
-comments: 1 (latest 2026-12-08 Rees, Jonathan)
+comments: 1 (latest 2026-01-15 Doe, Jane)
 
 [acceptance criteria]
 - …
@@ -43,16 +43,16 @@ comments: 1 (latest 2026-12-08 Rees, Jonathan)
 - **Preconditions:** …
 
 == branch ==
-LW-18494 @ b42a64021f → origin/master (the MR's target)
-ahead 2 · behind 0 · unpushed 0 (upstream origin/LW-18494) · clean · last commit b42a64021f 22 minutes ago
+LW-12345 @ a1b2c3d4e5 → origin/master (the MR's target)
+ahead 2 · behind 0 · unpushed 0 (upstream origin/LW-12345) · clean · last commit a1b2c3d4e5 22 minutes ago
 diff vs origin/master: 4 files changed, 265 insertions(+), 9 deletions(-)
  <the git diff --stat lines>
 commits (2):
-  b42a64021f LW-18494 (fix) - …
+  a1b2c3d4e5 LW-12345 (fix) - …
 
 == merge request ==
-!3890 opened draft=no sha=b42a6402 ci=manual(b42a6402) merge=not_approved conflicts=no approvals=0/1 threads=0 jira=IN CODE REVIEW
-https://gitlab.com/…/merge_requests/3890  LW-18494 (fix) - …
+!1234 opened draft=no sha=a1b2c3d4 ci=manual(a1b2c3d4) merge=not_approved conflicts=no approvals=0/1 threads=0 jira=IN CODE REVIEW
+https://gitlab.com/…/merge_requests/1234  LW-12345 (fix) - …
 ```
 
 - **Ticket.** `labels` shows `test_plan_reviewed` when the test plan is approved. The Acceptance Criteria and QA Steps blocks are markdown: lists, `- [ ]` / `- [x]` checkboxes, links and code are kept. `QA Testing Steps` and `Test Cases` count as QA Steps. A block that is missing prints one line saying so (with the headings the description does have), and `description sections:` lists the headings and which template sections (Branch Id, Merge Request, Summary, Acceptance Criteria, Test Plan, QA Steps, Implementation Details) are not there. A block longer than 5000 characters is cut at a line end with `… [cut: N more lines, M chars; --full shows everything]`.
