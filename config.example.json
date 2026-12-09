@@ -26,10 +26,13 @@
   },
 
   "jira": {
-    "$comment": "baseUrl for browse links and REST transitions. cloudId is what the Atlassian MCP tools need. sprintField is the custom field holding the sprint.",
+    "$comment": "baseUrl for browse links, REST transitions and cc-jira (also JIRA_BASE_URL). cloudId is what the Atlassian MCP tools need. sprintField is the custom field holding the sprint; testLeadField the Test Lead user picker. cc-jira puts tickets of sprintBoardProject into the active sprint of board sprintBoardId (also JIRA_SPRINT_BOARD_ID); tickets of other projects get that project's own open sprint.",
     "baseUrl": "https://your-site.atlassian.net",
     "cloudId": "",
-    "sprintField": "customfield_10007"
+    "sprintField": "customfield_10007",
+    "testLeadField": "customfield_11800",
+    "sprintBoardProject": "LW",
+    "sprintBoardId": 595
   },
 
   "model": "composer-2.5",
@@ -89,6 +92,12 @@
     "focusCadenceMinutes": 30,
     "focusMax": 3,
     "focusHours": "09:00-17:30"
+  },
+
+  "relay": {
+    "$comment": "Deterministic relay router (src/agents/relayRules.ts): ordered rules decide per event line whether to forward it to central without the specialist, drop it, or leave it to the specialist. mode: off = nothing classified or logged (every line goes to its specialist); shadow = classify and log every line to relay-shadow.jsonl next to what the specialist then did, but deliver everything to the specialist as before (compare with `bun scripts/relay-shadow.ts`); on = for the tabs listed in tabs, forward/drop verdicts are applied (tabs not listed behave as in shadow). Forwarded and dropped lines stay in inbox.jsonl, marked routed, and never count as unread.",
+    "mode": "shadow",
+    "tabs": []
   },
 
   "repos": {

@@ -13,7 +13,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { config } from "../config.ts"
 import { readAgentStatuses, type AgentStatus } from "./agents.ts"
-import { readInbox, type InboxRecord } from "./inbox.ts"
+import { readInbox, readInboxWithArchive, type InboxRecord } from "./inbox.ts"
 import { run } from "./exec.ts"
 import { readPendingMail, pendingMailFor } from "./mail.ts"
 
@@ -96,9 +96,10 @@ export function writeSeen(id: string): void {
   writeFileSync(seenPath(), `${JSON.stringify({ id, ts: Date.now() })}\n`)
 }
 
-/** Reports to central (all severities), oldest first; `limit` newest. */
-export function centralReports(limit = 200): InboxRecord[] {
-  const all = readInbox().filter((r) => r.to === "central")
+/** Reports to central (all severities), oldest first; `limit` newest. `archive` also reads trimmed history. */
+export function centralReports(limit = 200, opts: { archive?: boolean } = {}): InboxRecord[] {
+  // routed records are specialist-tab history, never reports (they are never addressed to central either)
+  const all = (opts.archive ? readInboxWithArchive() : readInbox()).filter((r) => r.to === "central" && !r.routed)
   return all.slice(-limit)
 }
 

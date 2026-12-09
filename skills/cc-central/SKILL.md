@@ -25,3 +25,5 @@ cc-central prompt                       # rewrite the prompt file and print its 
 - **Directory**: `central.dir` (default `~/.config/command-center/central`) — the agent's cwd, mailbox address, `prompt.txt` and `LOG.md`. Nothing else should run there.
 
 To restart with a fresh prompt: quit the agent in its pane (`ctrl+c` twice), then `cc-central ensure`. The log survives; the new session opens by reading it.
+
+`LOG.md` holds only the agent's own decisions, the instructions it issues, and the questions and answers between it and Daniel. Relayed reports are not logged there: `cc-inbox --all` is the record of those, and `cc-inbox --all --archive` reads the older history the inbox has trimmed.

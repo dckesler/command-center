@@ -277,7 +277,9 @@ If this edit fails, report the error and the issue key, and stop. Do not create 
 acli jira workitem view <ISSUE_KEY> --json --fields summary,description,assignee,parent,customfield_10007
 ```
 
-Confirm the Branch Id heading, assignee, parent (if one was requested), and sprint (if one was requested). acli cannot set `parent` or custom fields after creation, so if either is missing, tell the user which field to fix in Jira.
+Confirm the Branch Id heading, assignee, parent (if one was requested), and sprint (if one was requested). `cc-jira view <ISSUE_KEY>` prints the assignee, sprint, parent, labels and links in a few lines (the Branch Id heading still needs the `acli` view above, because `cc-jira view` does not show the description).
+
+acli cannot set `parent` or custom fields after creation. If the sprint was requested as `current sprint` and is missing, run `cc-jira sprint <ISSUE_KEY>`: it adds the ticket to the active sprint (board 595 for LW, the project's own open sprint otherwise), skips it when it is already there, and reads it back. If `cc-jira` is missing or exits non-zero, or the parent is missing, tell the user which field to fix in Jira.
 
 Report the issue key and `https://smartsensebydigi.atlassian.net/browse/<ISSUE_KEY>`.
 
@@ -339,9 +341,9 @@ Use this to discover custom field IDs for sprint, story points, etc.
 | Auth | Automatic via MCP server | `acli jira auth status` |
 | Workspace check | `getAccessibleAtlassianResources` | `Site:` line of `acli jira auth status` |
 | Creation | `createJiraIssue` | `acli jira workitem create --from-json` |
-| Sprint | `editJiraIssue` after creation | `additionalAttributes.customfield_10007` at creation only |
+| Sprint | `editJiraIssue` after creation | `additionalAttributes.customfield_10007` at creation; after creation `cc-jira sprint KEY` (active sprint) |
 | Parent | `parent` on create | `parentIssueId` on create only |
-| Verification | `getJiraIssue` | `acli jira workitem view KEY --json` |
+| Verification | `getJiraIssue` | `acli jira workitem view KEY --json`, or `cc-jira view KEY` for assignee / sprint / parent / labels |
 | Transitions | `transitionJiraIssue` | `acli jira workitem transition --key KEY` |
 | Field inspection | `getJiraIssueTypeMetaWithFields` | `--fields "*all"` to discover custom fields |
 
@@ -353,9 +355,10 @@ Use this to discover custom field IDs for sprint, story points, etc.
 | Create ticket | `acli jira workitem create --from-json file.json --json` |
 | Create (simple) | `acli jira workitem create --summary "Title" --project <PROJECT_KEY> --type Story` |
 | Edit ticket | `acli jira workitem edit --from-json file.json -y --json` |
-| View ticket | `acli jira workitem view KEY --json` |
+| View ticket | `acli jira workitem view KEY --json` (compact summary: `cc-jira view KEY`) |
 | Transition | `acli jira workitem transition --key KEY --status "Status" -y` |
 | Assign | `acli jira workitem assign --key KEY --assignee "@me" -y` |
+| Add to the active sprint | `cc-jira sprint KEY` |
 | Search | `acli jira workitem search --jql "project = <PROJECT_KEY> AND status = Open"` |
 | All fields | `acli jira workitem view KEY --json --fields "*all"` |
 | Generate JSON | `acli jira workitem create --generate-json` |

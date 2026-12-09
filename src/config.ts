@@ -56,6 +56,12 @@ export interface Config {
     cloudId: string
     /** custom field id holding the sprint */
     sprintField: string
+    /** custom field id of the Test Lead user picker (cc-jira qa-start) */
+    testLeadField: string
+    /** Jira project whose active sprint is the active sprint of the board below (cc-jira); other projects use their own open sprint */
+    sprintBoardProject: string
+    /** board id whose active sprint tickets of sprintBoardProject join (595 = the LW board) */
+    sprintBoardId: number
   }
   /** Cursor SDK model for the hub specialists and cloud agents */
   model: string
@@ -122,6 +128,12 @@ export interface Config {
     /** local time window "HH:MM-HH:MM" in which focus checks run (weekdays only) */
     focusHours: string
   }
+  relay: {
+    /** off = every event line goes to its specialist, nothing is classified or logged; shadow = classify and log each line (relay-shadow.jsonl) but still deliver everything to the specialist; on = for the tabs listed below, forward/drop verdicts are acted on */
+    mode: "off" | "shadow" | "on"
+    /** tab ids whose forward/drop verdicts are applied when mode is "on" (others behave as in shadow) */
+    tabs: string[]
+  }
   /**
    * Repo alias → path. When empty, the alias list is parsed from the mkpanes
    * script's `case` block (the original source of truth).
@@ -153,7 +165,7 @@ export const DEFAULTS: Config = {
     tmuxSession: null,
   },
   // No Jira site by default: browse links and REST transitions are disabled until set.
-  jira: { baseUrl: "", cloudId: "", sprintField: "customfield_10007" },
+  jira: { baseUrl: "", cloudId: "", sprintField: "customfield_10007", testLeadField: "customfield_11800", sprintBoardProject: "LW", sprintBoardId: 595 },
   model: "composer-2.5",
   central: { mode: "tmux", dir: join(DEFAULT_CONFIG_DIR, "central"), model: "" },
   projects: { exclude: ["command-center", "node_modules"], maxParallelTasks: 2, idleMinutes: 20 },
@@ -163,6 +175,7 @@ export const DEFAULTS: Config = {
   mail: { quietSeconds: 30, retrySeconds: 20, retryMinutes: 180, staleMinutes: 10 },
   email: { days: 7, filters: DEFAULT_EMAIL_FILTERS },
   todos: { focusCadenceMinutes: 30, focusMax: 3, focusHours: "09:00-17:30" },
+  relay: { mode: "shadow", tabs: [] },
   repos: {},
 }
 
@@ -196,6 +209,16 @@ function readFile(): Partialish {
   }
 }
 
+function relayMode(v: unknown): Config["relay"]["mode"] {
+  return v === "off" || v === "on" || v === "shadow" ? v : DEFAULTS.relay.mode
+}
+
+/** Tab ids from a JSON array or a comma-separated env value. */
+function relayTabs(v: unknown): string[] {
+  const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : []
+  return list.map((t) => String(t).trim()).filter(Boolean)
+}
+
 let cached: Config | null = null
 
 /** Merged config (defaults ← config.json ← env). Cached for the process. */
@@ -221,6 +244,9 @@ export function config(): Config {
       ...DEFAULTS.jira,
       ...file.jira,
       baseUrl: (env.JIRA_BASE_URL || file.jira?.baseUrl || DEFAULTS.jira.baseUrl).replace(/\/+$/, ""),
+      testLeadField: String(file.jira?.testLeadField || DEFAULTS.jira.testLeadField),
+      sprintBoardProject: String(file.jira?.sprintBoardProject || DEFAULTS.jira.sprintBoardProject),
+      sprintBoardId: Number(env.JIRA_SPRINT_BOARD_ID || file.jira?.sprintBoardId) || DEFAULTS.jira.sprintBoardId,
     },
     model: env.CC_MODEL || file.model || DEFAULTS.model,
     central: {
@@ -259,6 +285,10 @@ export function config(): Config {
       focusHours: /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(String(file.todos?.focusHours ?? ""))
         ? String(file.todos?.focusHours)
         : DEFAULTS.todos.focusHours,
+    },
+    relay: {
+      mode: relayMode(env.CC_RELAY_MODE || file.relay?.mode),
+      tabs: relayTabs(env.CC_RELAY_TABS ?? file.relay?.tabs),
     },
     repos: Object.fromEntries(
       Object.entries(file.repos ?? {})

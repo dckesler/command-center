@@ -24,40 +24,47 @@ If no key can be extracted, treat the argument as a plain branch name: skip the 
 
 ## Workflow
 
-### Step 1: Fetch the ticket (read-only)
+### Steps 1–3: Ticket, local branch and MR in one command (read-only)
 
-Call `getJiraIssue` with the cloud ID and the key, requesting:
-`["summary", "description", "status", "assignee", "issuetype", "comment"]`.
+From the worktree directory (the current directory when launched via mkpanes), run:
 
-From the result, note:
+```bash
+cc-ticket context <KEY> --dir . --comments
+```
 
-- Summary and the **Acceptance Criteria** / **QA Steps** sections of the description.
-- Current status. If it is not `In Progress`, that is a signal worth surfacing (e.g. bounced back from QA, or moved to Done while local work remains) — report it, and only transition it back to In Progress if Daniel asks.
-- Recent comments — especially anything since work started: QA feedback, reviewer notes, Universal Test Plan Agent updates.
+`--dir .` says "describe this worktree": without it, a key the branch name does not carry leaves the branch and MR parts out. With no key (the argument was a plain branch name), run `cc-ticket context --only branch,mr` instead. It prints the three parts below in one go and writes nothing — no Jira, git or GitLab write, and no `git fetch` unless you add `--fetch`. Add `--fetch` when the comparison must be against the latest origin ("fetch origin first if needed"): it fetches only the target branch.
+
+**Step 1 — the ticket** (`== ticket ==`). Note:
+
+- The summary, and the **Acceptance Criteria** / **QA Steps** blocks (`[acceptance criteria]`, `[qa steps]`; a missing block prints one line saying so).
+- The `status:`. If it is not `In Progress`, that is a signal worth surfacing (e.g. bounced back from QA, or moved to Done while local work remains) — report it, and only transition it back to In Progress if Daniel asks. `assignee:` is on the same line.
+- The `[comments]` block — especially anything since work started: QA feedback, reviewer notes, and the Universal Test Plan Agent's acceptance-criteria tests (printed in their own block). A `*` marks a comment newer than the branch's last commit; the header counts them. Comments are cut to 300 characters; re-run with `--full` when one matters in full.
 
 Do **not** edit the ticket in any way during this skill.
 
-### Step 2: Local branch state
+**Step 2 — local branch state** (`== branch ==`):
 
-From the worktree directory (the current directory when launched via mkpanes):
+- `dirty N files` / `clean` — uncommitted changes? (`git status --short` for the file names if you need them.)
+- `ahead N · behind M` against the target branch, and `commits (N):` — the subjects made so far.
+- `unpushed N (upstream …)` — unpushed commits; `no upstream (never pushed)` means the branch was never pushed.
 
-- `git status --short` — uncommitted changes?
-- `git log --oneline <default-branch>..HEAD` — commits made so far (fetch origin first if needed to compare against latest).
-- `git rev-list --count @{upstream}..HEAD` (if an upstream exists) — unpushed commits. No upstream means the branch was never pushed.
+**Step 3 — the MR** (`== merge request ==`):
 
-### Step 3: Check for an existing MR
-
-Run `glab mr view <branch>` (or `glab mr list --source-branch=<branch>`) from the worktree.
-
-- **No MR** — note that the branch hasn't been pushed / no MR opened yet. `/push-branch` is the next step once the work is ready.
-- **MR exists** — gather:
-  - State (open / merged / closed) and URL.
-  - Pipeline status of the latest commit.
-  - Approval state.
-  - Unresolved discussions — list each unresolved thread briefly (author + gist). CodeAnt bot suggestions count here too.
-  - Whether the MR branch is behind the local branch (unpushed local commits) or ahead of it (someone else pushed).
+- **No MR** (`none for branch …`) — note that the branch hasn't been pushed / no MR opened yet. `/push-branch` is the next step once the work is ready.
+- **MR exists** — the status line gives:
+  - State (open / merged / closed) and the URL (the line under it).
+  - Pipeline status of the latest commit, `ci=status(sha)` against `sha=` (a different SHA means the pipeline is stale).
+  - Approval state: `approvals=`.
+  - The count of unresolved discussions: `threads=`. To list each unresolved thread briefly (author + gist; CodeAnt bot suggestions count here too), run `cc-mr status --json` and read `threads.items` (`author`, `snippet`) — `context` does not print them.
+  - Whether the MR branch is behind the local branch (unpushed local commits) or ahead of it (someone else pushed): the `note:` line in the branch part says so when the MR's head commit is not the local HEAD.
 
 If the MR is already **merged**, say so prominently — the remaining work is probably just wrap-up (`/wrap-up`), not more code.
+
+**If `cc-ticket` is missing, or a part prints `FAILED` (or it exits non-zero), do the old steps for that part only** (never decode a token from the keychain or from `acli`):
+
+- Ticket: `getJiraIssue` with the cloud ID and the key, requesting `["summary", "description", "status", "assignee", "issuetype", "comment"]`, and note the same things (summary, Acceptance Criteria / QA Steps, status, recent comments).
+- Local: `git status --short`; `git log --oneline <default-branch>..HEAD` (fetch origin first if needed); `git rev-list --count @{upstream}..HEAD` (no upstream means the branch was never pushed).
+- MR: `cc-mr status --json` from the worktree (one line on stderr and exit 1 mean there is no MR), then read `state`, `url`, `pipeline.status` (with `pipeline.sha` against `sha`), `approvals`, `threads.items`, and compare `sha` with `git rev-parse HEAD`.
 
 ### Step 4: Present the resume brief
 
@@ -86,6 +93,6 @@ Then ask Daniel what he'd like to tackle first (or just proceed if he already sa
 ## Critical Rules
 
 - **Never edit the ticket** — no reformatting, no assignee/sprint/status changes. Status transitions only on explicit request.
-- Atlassian MCP only for Jira reads; use the hardcoded cloud ID. If MCP is unavailable, do the git/MR checks anyway and say the Jira half was skipped.
+- `cc-ticket` (and, in the fallback, the Atlassian MCP with the hardcoded cloud ID) only for Jira reads. If neither can read the ticket, do the git/MR checks anyway and say the Jira half was skipped.
 - Read-only recon: this skill gathers state and proposes next steps — it does not push, merge, or resolve anything itself.
 - If both the local branch and MR are missing meaningful work (no commits, no MR), say so — Daniel may actually want `/start-ticket` instead.

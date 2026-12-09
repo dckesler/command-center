@@ -28,21 +28,25 @@ Optional argument: a ticket key (e.g. `LW-17189`) or a branch name containing on
 
 ### Step 1: Fetch the ticket
 
-Call `getJiraIssue` with the cloud ID and extracted key, requesting fields `["summary", "status"]`.
+Run `cc-jira view <KEY>` (read-only). Confirm the ticket exists and show its summary and status to the user so they can verify it's the right one. If `cc-jira` is missing or cannot read it, call `getJiraIssue` with the cloud ID and extracted key, requesting fields `["summary", "status"]`.
 
-Confirm the ticket exists and show the summary to the user so they can verify it's the right one.
+### Step 2: Transition and comment
 
-### Step 2: Transition to "Ready For Deployment"
+Run:
 
-Call `getTransitionsForJiraIssue` to get the available transitions for the ticket.
+```bash
+cc-jira pass-qa <KEY>
+```
 
-Find the transition whose target status name is `Ready For Deployment` (case-insensitive match). If no such transition exists, tell the user and stop — do not guess another transition.
+It does Steps 2 and 3 of this skill, in order:
 
-Call `transitionJiraIssue` with that transition ID.
+1. Reads the ticket's available transitions and finds the one whose target status is `Ready For Deployment` (case-insensitive). If there is none it changes nothing, lists the transitions that are available, and exits 2: tell the user and stop — do not guess another transition and do not comment. If the ticket is already `Ready For Deployment` it skips the transition.
+2. Applies the transition.
+3. Adds the comment `Passed QA.` (a plain comment made by Daniel's credentials). If the ticket is already `Ready For Deployment` and Daniel's `Passed QA.` comment is already on it, it skips the comment, so running it twice posts nothing the second time.
 
-### Step 3: Add QA-passed comment
+`cc-jira pass-qa <KEY> --dry-run` prints the two writes without making them.
 
-Call `addCommentToJiraIssue` with the comment body:
+If `cc-jira` is missing or exits non-zero for a reason other than exit 2, do it by hand and only for what it said was not applied (never decode a token from the keychain or from `acli`): `getTransitionsForJiraIssue`, find the transition whose target status name is `Ready For Deployment` (if none, tell the user and stop), `transitionJiraIssue` with that ID; then `addCommentToJiraIssue` with the body
 
 ```
 Passed QA.
@@ -50,9 +54,9 @@ Passed QA.
 
 This comment is made by Daniel's authenticated session — no need to set author explicitly.
 
-### Step 4: Report
+### Step 3: Report
 
-Print a one-line confirmation:
+Print a one-line confirmation (from the `cc-jira pass-qa` output):
 
 ```
 LW-##### — <summary>

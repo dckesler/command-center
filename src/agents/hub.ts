@@ -7,6 +7,7 @@ import { parseSlash } from "../data/skills.ts"
 import { config, statePath } from "../config.ts"
 import { centralDir, centralMode } from "../data/central.ts"
 import { sendMail } from "../data/mail.ts"
+import { REPORT_STORE_MAX, cutChars } from "../data/reportText.ts"
 import { readSavedHubAgents, saveHubAgent } from "../data/hubAgents.ts"
 import { emitAgents, getStore, resetStore, subscribeAgents, type ChatItem } from "./stores.ts"
 
@@ -43,7 +44,13 @@ interface QueuedMessage {
   /** how the message renders in the pane: user input vs system traffic */
   display: "user" | "info"
   accent?: ChatItem["accent"]
-  onDone?: (finalText: string) => void
+  onDone?: (finalText: string, reports: RunReport[]) => void
+}
+
+/** One report_to_central call made during a run. */
+export interface RunReport {
+  severity: string
+  summary: string
 }
 
 interface Entry {
@@ -55,6 +62,8 @@ interface Entry {
   lastReport: string | null
   /** did this agent call report_to_central during the current run? */
   reportedInRun: boolean
+  /** every report_to_central call of the current run (for the relay shadow log) */
+  runReports: RunReport[]
   /** Unread inbox injected into the first run after (re)create. */
   pendingCatchUp: string | null
 }
@@ -76,6 +85,7 @@ for (const spec of TAB_AGENT_SPECS) {
     running: false,
     lastReport: null,
     reportedInRun: false,
+    runReports: [],
     pendingCatchUp: null,
   })
 }
@@ -245,19 +255,24 @@ export function sendUser(id: string, text: string): void {
 }
 
 /** Hub-originated traffic (event digests, report batches, instructions). */
-export function sendSystem(id: string, text: string, onDone?: (finalText: string) => void): void {
+export function sendSystem(id: string, text: string, onDone?: (finalText: string, reports: RunReport[]) => void): void {
   if (id === "central" && CENTRAL_TMUX) {
-    void sendMail({ dir: centralDir() }, text, { from: "command center" }).then(() => onDone?.(""))
+    void sendMail({ dir: centralDir() }, text, { from: "command center" }).then(() => onDone?.("", []))
     return
   }
   enqueue(id, { text, display: "info", onDone })
 }
 
-const REPORT_MAX = 160
+/** cc-mail cuts a message to this many characters; longer relayed reports are cut here with a pointer instead. */
+const MAIL_MAX = 400
 
-/** Specialists report up; central's inbox delivers when it goes idle. */
-export function reportToCentral(from: string, severity: string, summary: string): void {
-  const clipped = summary.replace(/\s+/g, " ").trim().slice(0, REPORT_MAX)
+/**
+ * Specialists report up; central's inbox delivers when it goes idle. The
+ * stored report keeps up to REPORT_STORE_MAX characters; only the cc-mail
+ * copy of a warn/attention report is cut (see mailBatchToCentral).
+ */
+export function reportToCentral(from: string, severity: string, summary: string, max = REPORT_STORE_MAX): void {
+  const clipped = cutChars(summary.replace(/\s+/g, " ").trim(), max)
   if (!clipped) return // a specialist called the tool with nothing to say
   const entry = entries.get(from)
   if (entry) entry.lastReport = clipped
@@ -332,8 +347,9 @@ async function processQueue(entry: Entry): Promise<void> {
       store.unread = true
       emitAgents()
       entry.reportedInRun = false
+      entry.runReports = []
       const finalText = await runOnce(entry, message.payload ?? message.text)
-      message.onDone?.(finalText)
+      message.onDone?.(finalText, entry.runReports)
     }
   } finally {
     store.busy = false
@@ -356,7 +372,7 @@ async function getAgent(entry: Entry): Promise<SdkAgent> {
     tools.report_to_central = {
       description:
         "One-line status for the central manager. Include the ticket key and what changed. " +
-        "Max ~160 characters. Do not quote the ticket agent's last message. " +
+        `One line, normally under 160 characters; a question or blocker that needs more may run to ${REPORT_STORE_MAX} (longer is cut). Do not quote the ticket agent's last message. ` +
         `severity: info (FYI), warn (degrading), attention (needs ${USER} now).`,
       inputSchema: {
         type: "object",
@@ -372,6 +388,8 @@ async function getAgent(entry: Entry): Promise<SdkAgent> {
       execute: (args) => {
         const severity = typeof args.severity === "string" ? args.severity : "info"
         entry.reportedInRun = true
+        const summary = String(args.summary ?? "").replace(/\s+/g, " ").trim()
+        if (summary) entry.runReports.push({ severity, summary: cutChars(summary, REPORT_STORE_MAX) })
         reportToCentral(entry.spec.id, severity, String(args.summary ?? ""))
         return "reported to central"
       },
@@ -540,7 +558,8 @@ function mailBatchToCentral(batch: Report[]): Promise<void> {
     for (let i = 0; i < batch.length; i++) {
       const r = batch[i]
       const severity = r.severity === "attention" ? "attention" : "warn"
-      const res = await sendMail({ dir }, r.summary, { from: r.from, severity, noWake: i < batch.length - 1 })
+      const text = r.summary.length > MAIL_MAX ? `${cutChars(r.summary, MAIL_MAX - 40)}… (cut; full text in cc-inbox)` : r.summary
+      const res = await sendMail({ dir }, text, { from: r.from, severity, noWake: i < batch.length - 1 })
       if (!res.ok) console.warn(`central mail failed: ${res.message}`)
     }
   })

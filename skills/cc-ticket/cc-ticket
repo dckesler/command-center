@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# cc-ticket — the ticket, the local branch and the merge request in one read-only printout (see src/cli/ticket.ts).
+# Uses $JIRA_EMAIL / $JIRA_API_TOKEN from the environment, nothing else.
+#
+#   cc-ticket context [<KEY>] [--dir <path>] [--json] [--comments] [--description] [--full] [--fetch]
+set -euo pipefail
+
+# Resolve the command-center checkout from this script's real location
+# (~/.local/bin/cc-ticket is a symlink into the repo).
+SELF="$0"
+while [ -L "$SELF" ]; do
+  DIR="$(cd "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  case "$SELF" in /*) ;; *) SELF="$DIR/$SELF" ;; esac
+done
+REPO="$(cd "$(dirname "$SELF")/../.." && pwd)"
+
+BUN="$(command -v bun || true)"
+for c in "$HOME/.bun/bin/bun" /opt/homebrew/bin/bun /usr/local/bin/bun; do
+  [ -n "$BUN" ] && break
+  [ -x "$c" ] && BUN="$c"
+done
+if [ -z "$BUN" ]; then
+  echo "cc-ticket: bun not found" >&2
+  exit 1
+fi
+
+exec "$BUN" run "$REPO/src/cli/ticket.ts" "$@"

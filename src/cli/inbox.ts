@@ -15,6 +15,8 @@ const USAGE = `usage:
   cc-inbox                 unread reports (oldest first), then mark them read
   cc-inbox --peek          unread reports without marking them read
   cc-inbox --all [-n N]    the newest N reports regardless of read state (default 40)
+  cc-inbox --all --archive [-n N]
+                           same, reading the trimmed history (inbox-archive.jsonl) too
   cc-inbox --count         just the number of unread reports
   cc-inbox --mark          mark everything read without printing
 
@@ -33,13 +35,18 @@ function main(argv: string[]): number {
     return 0
   }
   const all = argv.includes("--all")
+  const archive = argv.includes("--archive")
+  if (archive && !all) {
+    console.error("cc-inbox: --archive goes with --all (cc-inbox --all --archive -n 200)")
+    return 2
+  }
   const peek = argv.includes("--peek")
   const count = argv.includes("--count")
   const markOnly = argv.includes("--mark")
   const nIdx = argv.indexOf("-n")
   const n = nIdx !== -1 ? Number(argv[nIdx + 1]) || 40 : 40
 
-  const reports = centralReports(2000)
+  const reports = centralReports(archive ? Number.MAX_SAFE_INTEGER : 2000, { archive })
   const unread = unseenReports(reports, readSeen())
   const newest = reports[reports.length - 1]
 

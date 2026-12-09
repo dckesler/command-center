@@ -244,3 +244,182 @@ export async function getMrExtras(
     return null
   }
 }
+
+// ---------------------------------------------------------------------------
+// MR detail, pipelines and jobs — read-only calls behind `cc-mr`
+
+/** A pipeline as the pipelines APIs list it. */
+export interface PipelineRef {
+  id: number
+  sha: string
+  status: string
+  /** push, merge_request_event, web, api, schedule, … */
+  source: string
+  ref: string
+  url: string
+  createdAt: string
+}
+
+/** One MR with everything the wait/status commands need. */
+export interface MrDetail {
+  iid: number
+  projectId: number
+  title: string
+  state: "opened" | "merged" | "closed"
+  draft: boolean
+  /** the MR's head commit */
+  sha: string
+  sourceBranch: string
+  targetBranch: string
+  hasConflicts: boolean
+  detailedMergeStatus: string | null
+  blockingDiscussionsResolved: boolean | null
+  url: string
+  /** GitLab's own head pipeline; may belong to an older SHA */
+  headPipeline: PipelineRef | null
+}
+
+interface GlabPipeline {
+  id: number
+  sha: string
+  status: string
+  source?: string
+  ref?: string
+  web_url: string
+  created_at?: string
+}
+
+function toPipelineRef(p: GlabPipeline): PipelineRef {
+  return { id: p.id, sha: p.sha, status: p.status, source: p.source ?? "", ref: p.ref ?? "", url: p.web_url, createdAt: p.created_at ?? "" }
+}
+
+/** `projects/:id/…` target of a project: ":id" (glab fills it from the cwd's remote), a numeric id, or a URL-encoded path. */
+export type ProjectRef = number | string
+
+/** Every page of a list endpoint (100 per page); null when any page fails. */
+export async function glabApiPaged<T>(cwd: string | undefined, path: string, maxPages = 20): Promise<T[] | null> {
+  const out: T[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    const sep = path.includes("?") ? "&" : "?"
+    const res = await run("glab", ["api", `${path}${sep}per_page=100&page=${page}`], cwd ? { cwd } : undefined)
+    if (!res.ok) return null
+    let batch: T[]
+    try {
+      batch = JSON.parse(res.stdout) as T[]
+    } catch {
+      return null
+    }
+    if (!Array.isArray(batch)) return null
+    out.push(...batch)
+    if (batch.length < 100) break
+  }
+  return out
+}
+
+/** One MR by project and iid (the detail payload: head SHA, branches, merge status, head pipeline). */
+export async function getMrDetail(cwd: string | undefined, project: ProjectRef, iid: number): Promise<MrDetail | null> {
+  const res = await run("glab", ["api", `projects/${project}/merge_requests/${iid}`], cwd ? { cwd } : undefined)
+  if (!res.ok) return null
+  try {
+    const mr = JSON.parse(res.stdout) as GlabMr & { sha: string; target_branch: string; head_pipeline?: GlabPipeline | null }
+    return {
+      iid: mr.iid,
+      projectId: mr.project_id,
+      title: mr.title,
+      state: mr.state,
+      draft: mr.draft,
+      sha: mr.sha,
+      sourceBranch: mr.source_branch,
+      targetBranch: mr.target_branch,
+      hasConflicts: mr.has_conflicts,
+      detailedMergeStatus: mr.detailed_merge_status ?? null,
+      blockingDiscussionsResolved: mr.blocking_discussions_resolved ?? null,
+      url: mr.web_url,
+      headPipeline: mr.head_pipeline ? toPipelineRef(mr.head_pipeline) : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Every pipeline GitLab ties to the MR (merge request pipelines and the source branch's push pipelines), newest first. */
+export async function listMrPipelines(cwd: string | undefined, projectId: number, iid: number): Promise<PipelineRef[] | null> {
+  const list = await glabApiPaged<GlabPipeline>(cwd, `projects/${projectId}/merge_requests/${iid}/pipelines`, 1)
+  return list ? list.map(toPipelineRef) : null
+}
+
+/** Does the project ever create merge request pipelines? null when the call fails. */
+export async function projectHasMrPipelines(cwd: string | undefined, projectId: number): Promise<boolean | null> {
+  const res = await run("glab", ["api", `projects/${projectId}/pipelines?source=merge_request_event&per_page=1`], cwd ? { cwd } : undefined)
+  if (!res.ok) return null
+  try {
+    return (JSON.parse(res.stdout) as unknown[]).length > 0
+  } catch {
+    return null
+  }
+}
+
+export interface PipelineJob {
+  id: number
+  name: string
+  stage: string
+  status: string
+  allowFailure: boolean
+}
+
+interface GlabJob {
+  id: number
+  name: string
+  stage: string
+  status: string
+  allow_failure?: boolean
+}
+
+/** Jobs of a pipeline (retried attempts excluded), optionally only those in one status. */
+export async function listPipelineJobs(
+  cwd: string | undefined,
+  projectId: number,
+  pipelineId: number,
+  scope?: string,
+): Promise<PipelineJob[] | null> {
+  const q = scope ? `?scope[]=${encodeURIComponent(scope)}` : ""
+  const jobs = await glabApiPaged<GlabJob>(cwd, `projects/${projectId}/pipelines/${pipelineId}/jobs${q}`)
+  return jobs ? jobs.map((j) => ({ id: j.id, name: j.name, stage: j.stage, status: j.status, allowFailure: j.allow_failure === true })) : null
+}
+
+/** Raw log of a job, or null when it has none / the call fails. */
+export async function getJobTrace(cwd: string | undefined, projectId: number, jobId: number): Promise<string | null> {
+  const res = await run("glab", ["api", `projects/${projectId}/jobs/${jobId}/trace`], { ...(cwd ? { cwd } : {}), timeoutMs: 60_000 })
+  return res.ok ? res.stdout : null
+}
+
+/** Committer time of a commit (ISO string), or null. */
+export async function getCommitTime(cwd: string | undefined, projectId: number, sha: string): Promise<string | null> {
+  const res = await run("glab", ["api", `projects/${projectId}/repository/commits/${sha}`], cwd ? { cwd } : undefined)
+  if (!res.ok) return null
+  try {
+    const c = JSON.parse(res.stdout) as { committed_date?: string; created_at?: string }
+    return c.committed_date ?? c.created_at ?? null
+  } catch {
+    return null
+  }
+}
+
+export interface MrApprovals {
+  approved: boolean
+  required: number
+  left: number
+  by: string[]
+}
+
+/** Approval state of one MR (one call; `getMrExtras` also reads the discussions). */
+export async function getMrApprovals(cwd: string | undefined, projectId: number, iid: number): Promise<MrApprovals | null> {
+  const res = await run("glab", ["api", `projects/${projectId}/merge_requests/${iid}/approvals`], cwd ? { cwd } : undefined)
+  if (!res.ok) return null
+  try {
+    const a = JSON.parse(res.stdout) as GlabApprovals
+    return { approved: a.approved, required: a.approvals_required, left: a.approvals_left, by: a.approved_by.map((x) => x.user.username) }
+  } catch {
+    return null
+  }
+}

@@ -30,7 +30,7 @@ Under the block, outside it, print the status from **Status**.
 Use the chat first. It usually already has the ticket key, MR URL, ticket summary and what was changed. Only look up what's missing:
 
 1. **Ticket key**: from the chat. If not there, use the current branch: `git rev-parse --abbrev-ref HEAD`, matched with `[A-Z]+-\d+`.
-2. **MR URL**: from the chat. If not there, run `glab mr list --source-branch "$(git rev-parse --abbrev-ref HEAD)" -F json | jq -r '.[0].web_url // empty'`. If that's empty, check the ticket's `## Merge Request` section.
+2. **MR URL**: from the chat. If not there, run `cc-mr status --json 2>/dev/null | jq -r '.url // empty'` (the MR of the current branch). If that's empty, check the ticket's `## Merge Request` section.
 3. **Summary**: write it from what the chat says was actually done. That beats the ticket title, which may be a first guess. If the chat has little, read the ticket summary and description with `getJiraIssue` (Atlassian MCP; `acli` as the `jira-ticket` skill describes, if MCP is unavailable).
 
 Cloud ID for Jira calls: `3be885af-99d6-4514-939e-3c99560b10eb`.
@@ -43,9 +43,11 @@ Look these up live, then print them as a short list after the block:
 - **MR**: state, draft or ready, pipeline status, approvals, and anything blocking merge.
 
   ```bash
-  glab mr view <iid> -F json | jq -r '"\(.state) draft=\(.draft) pipeline=\(.head_pipeline.status // "none") merge=\(.detailed_merge_status)"'
+  cc-mr status '!<iid>'
   glab api "projects/:id/merge_requests/<iid>/approvals" | jq -r '[.approved_by[].user.name] | join(", ")'
   ```
+
+  The first prints one line: `<state> draft=… sha=… ci=<status>(<sha>) merge=<detailed merge status> conflicts=… approvals=<got>/<required> (<usernames>) threads=…`. The second gives the approvers' display names for "approved by"; say "waiting on approval" when there are none.
 
 For example:
 

@@ -42,11 +42,11 @@ Do not close any MR, transition any Jira ticket, or delete any branch in this mo
 A project's central agent (started by `start-project`) may wrap up **its own task tabs** without Daniel's confirmation, but only when all of these hold:
 
 - The project's `PROJECT.md` has `**Plan:** approved`.
-- The MR is **already merged** (`glab mr view <iid> -F json | jq -r .state` is `merged`). Unattended mode never merges: if the MR is open, stop and report `"<name>: <tab> MR !<iid> not merged yet — leaving the tab"` instead.
+- The MR is **already merged** (`cd <main-repo-path> && cc-mr status '!<iid>'` prints `merged` as its second word). Unattended mode never merges: if the MR is open, stop and report `"<name>: <tab> MR !<iid> not merged yet — leaving the tab"` instead.
 - The Jira ticket is in a Done-category status, or there is no ticket.
 - Step 3 finds exactly one tmux window for the worktree path.
 
-The central agent runs from the project's `central` window, not from the worktree, so take the worktree path from `project-task --list` (or the worker's report) and run every `git` command with `-C <worktree-path>` / `-C <main-repo-path>` instead of relying on `pwd`. Skip Step 4b, Step 5's confirmation, Step 5b and Step 6 (the merge). Unattended mode never plays QA Audit jobs: an unmerged MR whose pipeline is held at `manual` by the QA Audit stage is reported as not merged, like any other open MR, and Daniel runs the audit from the worktree himself. Do Steps 7–9 (ticket already Done is a no-op), then tick the step in PROJECT.md and log it.
+The central agent runs from the project's `central` window, not from the worktree, so take the worktree path from `project-task --list` (or the worker's report) and run every `git` command with `-C <worktree-path>` / `-C <main-repo-path>` instead of relying on `pwd`. Skip Step 4b, Step 5's confirmation, Step 5b and Step 6 (the merge). Unattended mode never plays QA Audit jobs: an unmerged MR whose pipeline is held at `manual` by the QA Audit stage is reported as not merged, like any other open MR, and Daniel runs the audit from the worktree himself. Do Steps 7–9 (ticket already Done is a no-op), then tick the step in PROJECT.md with `cc-project tick "<step or #n>"` and log it with `cc-project log "<tab> wrapped up (MR !<iid> merged)"` (run both from the project directory, or add `--project <name>`).
 
 If any condition fails, fall back to the normal flow below — which means asking Daniel.
 
@@ -171,14 +171,16 @@ glab api -X POST "projects/<project_id>/jobs/<job_id>/play"     # status manual 
 glab api -X POST "projects/<project_id>/jobs/<job_id>/retry"    # status failed/canceled → new job
 ```
 
-Play only the jobs he agreed to (all of them, or only those with evidence). Then poll until none is `pending` or `running`:
+Play only the jobs he agreed to (all of them, or only those with evidence). Then wait for them with one call, from the worktree:
 
 ```bash
-glab api "projects/<project_id>/pipelines/<pipeline_id>/jobs?per_page=100" \
-  | jq -c '.[] | select(.stage == "QA Audit") | {name, status}'
+cc-mr wait-audit '!<mr-iid>'
 ```
 
-Every 10 seconds, up to 18 attempts (3 minutes). All four `success` → tell him `QA Audit: 4/4 run ✓` in one line and continue to Step 6. Anything else (`failed`, still `manual`, timeout) → **stop before merging**; show the job states and the GitLab pipeline URL (`glab api "projects/<project_id>/pipelines/<pipeline_id>" | jq -r .web_url`), and tell him the branch and worktree have NOT been touched.
+It waits (3 minutes by default) until no QA Audit job is `pending` or `running`, prints one `<name> <status>` line per job, then `audit N/M success`. Run it once and block on it — in the foreground with the longest timeout your shell tool allows; if the tool moves it to the background, wait on that same shell (for example with `AwaitShell`). Never start a second one and never poll with `sleep`. `cc-mr` only reads: playing a job stays your `glab api -X POST` above, on Daniel's yes.
+
+- Exit 0 and `audit 4/4 success` (or `N/N`) → tell him `QA Audit: 4/4 run ✓` in one line and continue to Step 6.
+- Exit 1 (a job `failed`, or still `manual`) or exit 2 (timeout, the last line says what was still running) → **stop before merging**; show the job lines and the GitLab pipeline URL (`glab api "projects/<project_id>/pipelines/<pipeline_id>" | jq -r .web_url`), and tell him the branch and worktree have NOT been touched.
 
 ---
 
@@ -194,19 +196,20 @@ Run this from the worktree directory so glab picks up the correct remote.
 
 ### Verify the merge completed
 
-After running the merge command, poll the MR state until it reaches `merged` or a terminal failure state. Do **not** proceed to Step 7, 8, or 9 until the MR is confirmed merged.
+After running the merge command, wait for the MR to reach `merged` or a terminal failure state. Do **not** proceed to Step 7, 8, or 9 until the MR is confirmed merged.
 
-Poll loop (run from the worktree directory):
+Run it from the worktree directory, once, and block on it (foreground with the longest timeout your shell tool allows; if the tool moves it to the background, wait on that same shell, for example with `AwaitShell`; never start a second one, never poll with `sleep`):
 
 ```bash
-glab mr view <mr-iid> --output json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('state','unknown'))"
+cc-mr wait-merge '!<mr-iid>' --timeout 2m
 ```
 
-- Repeat every **10 seconds**, up to **12 attempts** (2 minutes total).
-- If state is `merged` → proceed to Step 7.
-- If state is `closed` → **stop**. Tell the user: "The MR was closed rather than merged — it may have been declined or closed manually. Branch and worktree have NOT been removed. Please check the MR and re-run wrap-up when ready."
-- If state is `opened` after all attempts → **stop**. Tell the user: "The MR is still open after 2 minutes — it may be waiting for a pipeline, a merge train, or approval. Branch and worktree have NOT been removed. Check the MR in GitLab and re-run wrap-up once it is merged." If Step 4b left QA Audit jobs unplayed (he declined, or an item was missing), say that first: that is why the pipeline is `manual` and the merge is held.
-- If `glab mr view` itself errors → **stop**. Show the error and tell the user the branch and worktree have NOT been removed.
+Read the last stdout line:
+
+- `merged` (exit 0) → proceed to Step 7.
+- `closed` (exit 1) → **stop**. Tell the user: "The MR was closed rather than merged — it may have been declined or closed manually. Branch and worktree have NOT been removed. Please check the MR and re-run wrap-up when ready."
+- `opened <merge status> ci=<status>` (exit 2) with no `(GitLab could not be reached)` at the end → **stop**. Tell the user: "The MR is still open after 2 minutes — it may be waiting for a pipeline, a merge train, or approval. Branch and worktree have NOT been removed. Check the MR in GitLab and re-run wrap-up once it is merged." If the line above it says `QA Audit jobs not run: …`, or Step 4b left QA Audit jobs unplayed (he declined, or an item was missing), say that first: that is why the pipeline is `manual` and the merge is held.
+- Anything else — the line ends `(GitLab could not be reached)`, or `cc-mr` printed an error on stderr and exited 1, 64 or 70 → **stop**. Show the error and tell the user the branch and worktree have NOT been removed.
 
 **Never skip this check.** The branch deletion in Step 8 uses `-d` (safe delete), but losing the branch reference while the MR is unmerged is still disruptive. Halting here keeps everything recoverable.
 

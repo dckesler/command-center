@@ -31,7 +31,7 @@ Resolve the binary in this order: `cc-report` on `PATH`, then `~/.local/bin/cc-r
   - `tickets` | `epics` | `todos` | `email` | `cloud` | `central` — other Command Center tabs; only when Daniel asked.
   - Omitted: the default follows the rules above from your cwd and tmux window, so from the right place plain `cc-report "<summary>"` is correct.
 - **severity**: `info` (FYI), `warn` (degrading), `attention` (Daniel needed now)
-- **summary**: one line, max 160 characters. Lead with the ticket key, project name, or task title. No quotes of your last chat message. No markdown.
+- **summary**: one line; keep it as short as the message allows, but a question or blocker goes in whole (up to 1000 characters are kept; a project central's mail shows the first 400 and then points to the stored report). Lead with the ticket key, project name, or task title. No quotes of your last chat message. No markdown.
 
 Examples:
 
@@ -53,7 +53,7 @@ When Daniel or your launch prompt says to report (to the worktree agent, the pro
 
 ## Receiving reports (project central agents)
 
-Worker reports arrive in your chat as `[report HH:MM] (severity) <tab>: <text>` lines and are also appended to `.cc/inbox.jsonl` in the project directory. Fold them into `PROJECT.md` (Current state, Next steps, Log) and pass anything Daniel needs upward with `cc-report projects`. On resume, `tail -n 20 .cc/inbox.jsonl` to catch reports that arrived while you were down.
+Worker reports arrive in your chat as `[report HH:MM] (severity) <tab>: <text>` lines and are also appended to `.cc/inbox.jsonl` in the project directory. Fold them into `PROJECT.md` (Current state, Next steps, Log) with the `cc-project` skill; usually one `cc-project report "<one line>"` does it: it adds the Log entry, then runs `cc-report projects "<project>: <line>"` for you. Use `cc-report projects` directly for what needs no Log entry. On resume, `tail -n 20 .cc/inbox.jsonl` to catch reports that arrived while you were down.
 
 ## After the command
 

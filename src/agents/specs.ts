@@ -3,7 +3,7 @@ import type { MrExtras, Row, TicketInfo } from "../types.ts"
 import { config } from "../config.ts"
 import type { Todo } from "../data/todos.ts"
 import { findTranscript, readAgentStatuses, readTranscriptTail } from "../data/agents.ts"
-import { ackInbox, formatCatchUp, readInbox, unreadInbox } from "../data/inbox.ts"
+import { ackInbox, formatCatchUp, formatInboxList, readInbox, unreadInbox } from "../data/inbox.ts"
 import {
   cancelCloudRun,
   followUpCloudAgent,
@@ -105,6 +105,24 @@ const EVENT_STYLE =
   `when central or ${USER} should know (severity attention if ${USER} is needed now). ` +
   "Otherwise reply with a single short acknowledgment. Never call tools just to re-verify a digest."
 
+/**
+ * Only for tabs the relay router acts on (mode on, tab listed): their forwarded and
+ * dropped lines never reach the chat, so the specialist is told. In shadow mode every
+ * line still arrives and the sentence would be false.
+ */
+function relayNote(tab: string): string {
+  return relayApplies(tab)
+    ? " Routine updates are forwarded to central without you and do not appear in your chat; read_inbox with scope all lists them."
+    : ""
+}
+
+function relayApplies(tab: string): boolean {
+  const { mode, tabs } = config().relay
+  return mode === "on" && tabs.includes(tab)
+}
+
+const eventStyle = (tab: string): string => EVENT_STYLE + relayNote(tab)
+
 // ---------------------------------------------------------------------------
 // formatting helpers (compact, token-frugal)
 
@@ -195,20 +213,43 @@ const WORKTREE_INSPECTOR: AgentDefinition = {
 /** Per-turn cap for transcript output: user turns can carry huge attached-skill preambles. */
 const TRANSCRIPT_TURN_MAX = 1200
 
+const INBOX_LIMIT_DEFAULT = 50
+const INBOX_LIMIT_MAX = 300
+
+/**
+ * read_inbox for tabs that have no inbox tools of their own, only once the router acts on
+ * them: that is when the prompt points the specialist at it.
+ */
+function routedInboxTools(tab: string): Record<string, SDKCustomTool> {
+  return relayApplies(tab) ? inboxTools(tab) : {}
+}
+
 /** Durable inbox access for one tab (updates that arrived while the specialist was down). */
 function inboxTools(tab: string): Record<string, SDKCustomTool> {
   return {
     read_inbox: {
       description:
-        "Read durable updates addressed to this tab. Default is unread (arrived while you were down). scope=all shows the last 20.",
+        "Read durable updates addressed to this tab. Default is unread (arrived while you were down). scope=all shows the newest `limit` items " +
+        `(default ${INBOX_LIMIT_DEFAULT}, max ${INBOX_LIMIT_MAX}), including lines the relay router forwarded to central or dropped (marked), ` +
+        "which are never unread; `hours` limits it to the last N hours (implies scope=all).",
       inputSchema: {
         type: "object",
-        properties: { scope: { type: "string", description: '"unread" (default) or "all"' } },
+        properties: {
+          scope: { type: "string", description: '"unread" (default) or "all"' },
+          limit: { type: "number", description: `with scope=all: how many items (default ${INBOX_LIMIT_DEFAULT}, max ${INBOX_LIMIT_MAX})` },
+          hours: { type: "number", description: "with scope=all: only items from the last N hours (max 720)" },
+        },
       },
       execute: (args) => {
-        const all = str(args.scope) === "all"
-        const items = all ? readInbox().filter((r) => r.to === tab).slice(-20) : unreadInbox(tab)
-        return items.length ? formatCatchUp(items) : "inbox empty"
+        const hours = Math.min(720, Number(args.hours) || 0)
+        if (str(args.scope) !== "all" && hours <= 0) {
+          const unread = unreadInbox(tab)
+          return unread.length ? formatCatchUp(unread) : "inbox empty"
+        }
+        const limit = Math.min(INBOX_LIMIT_MAX, Math.max(1, Math.floor(Number(args.limit) || INBOX_LIMIT_DEFAULT)))
+        const since = hours > 0 ? Date.now() - hours * 3_600_000 : 0
+        const items = readInbox().filter((r) => r.to === tab && r.ts >= since).slice(-limit)
+        return items.length ? formatInboxList(items) : "inbox empty"
       },
     },
     ack_inbox: {
@@ -498,7 +539,7 @@ const worktrees: TabAgentSpec = {
     " " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("worktrees"),
   agents: { "worktree-inspector": WORKTREE_INSPECTOR },
   makeTools(ctx) {
     return {
@@ -597,7 +638,7 @@ const qa: TabAgentSpec = {
     " " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("qa"),
   agents: { "worktree-inspector": WORKTREE_INSPECTOR },
   makeTools(ctx) {
     return {
@@ -647,7 +688,7 @@ const review: TabAgentSpec = {
     " " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("review"),
   agents: { "worktree-inspector": WORKTREE_INSPECTOR },
   makeTools(ctx) {
     return {
@@ -703,9 +744,10 @@ const tickets: TabAgentSpec = {
     `and ask ${USER} the questions it needs one at a time in this chat. ` +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("tickets"),
   makeTools(ctx) {
     return {
+      ...routedInboxTools("tickets"),
       list_tickets: {
         description: `List ${USER}'s open assigned tickets (no epics), closest to shipped first.`,
         inputSchema: { type: "object", properties: {} },
@@ -781,9 +823,10 @@ const epicsSpec: TabAgentSpec = {
     `ask ${USER} the questions it needs one at a time in this chat, and link the ticket to the epic when one is given. ` +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("epics"),
   makeTools(ctx) {
     return {
+      ...routedInboxTools("epics"),
       list_epics: {
         description: `List ${USER}'s open epics.`,
         inputSchema: { type: "object", properties: {} },
@@ -872,7 +915,7 @@ const projectsSpec: TabAgentSpec = {
     "For deep read-only inspection of one project, spawn the project-inspector subagent with the path and your question. " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("projects"),
   agents: { "project-inspector": PROJECT_INSPECTOR },
   makeTools(ctx) {
     const find = (name: string): Project | undefined => ctx.snapshot().projects.find((p) => p.name === name)
@@ -1147,7 +1190,7 @@ const todosSpec: TabAgentSpec = {
     `${USER} — central handles that. 'focus day started' → one line to central listing the focus set by name; if the event says some are ` +
     "already past the cadence, name those as 'stalled: <text> (<time>)' in that same line (or, when empty, " +
     `'focus: nothing set for today — ask ${USER} to pick up to ${FOCUS_MAX}'). 'focus day ended' → report the recap in one line per todo, ` +
-    "joined with ';'. " +
+    `joined with ';'.${relayNote("todos")} ` +
     REPLY_STYLE,
   makeTools(ctx) {
     const mutate = (fn: (todos: Todo[]) => Todo[]): string => {
@@ -1157,6 +1200,7 @@ const todosSpec: TabAgentSpec = {
     }
     return {
       ...todoTools(ctx, "todos"),
+      ...routedInboxTools("todos"),
       add_todo: {
         description: "Add a todo, optionally with a first note and/or straight into the focus set.",
         inputSchema: {
@@ -1217,9 +1261,10 @@ const email: TabAgentSpec = {
     "Report genuinely important-looking unread mail to central (severity attention only for truly urgent items). " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("email"),
   makeTools(ctx) {
     return {
+      ...routedInboxTools("email"),
       list_inbox: {
         description: "List recent inbox messages (id, from, subject, received, read state). Mail hidden by email.filters is omitted unless include_hidden; only_hidden lists just the filtered mail with its rule name.",
         inputSchema: {
@@ -1263,7 +1308,7 @@ const calendar: TabAgentSpec = {
     "severity attention only when a meeting starts within 10 minutes. " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("calendar"),
   makeTools(ctx) {
     const schedule = () => {
       const events = ctx.snapshot().events
@@ -1273,6 +1318,7 @@ const calendar: TabAgentSpec = {
       return events.length ? `${header}\n${events.map((e) => fmtEvent(e, now)).join("\n")}` : `${header}\nno meetings today`
     }
     return {
+      ...routedInboxTools("calendar"),
       today_schedule: {
         description: "Today's events from the TUI's cached calendar (time range, subject, location, organizer, flags, id).",
         inputSchema: { type: "object", properties: {} },
@@ -1326,9 +1372,10 @@ const cloud: TabAgentSpec = {
     "Report failed or finished runs that need attention to central. " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("cloud"),
   makeTools(ctx) {
     return {
+      ...routedInboxTools("cloud"),
       list_cloud_agents: {
         description: `List ${USER}'s Cursor Cloud agents (status, repo, branch, summary).`,
         inputSchema: { type: "object", properties: {} },
@@ -1426,9 +1473,10 @@ const grok: TabAgentSpec = {
     "You cannot read a Bot's chat, stop a run, or approve anything in the Grok Bot app — those happen in the app itself. " +
     REPLY_STYLE +
     " " +
-    EVENT_STYLE,
+    eventStyle("grok"),
   makeTools(ctx) {
     return {
+      ...routedInboxTools("grok"),
       list_bots: {
         description: "List Grok Bots: which have a webhook (startable from here) and what the desktop app roster says about each.",
         inputSchema: { type: "object", properties: {} },

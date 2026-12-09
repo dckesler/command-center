@@ -8,6 +8,11 @@
 # Usage:
 #   cc-report [target] [--severity info|warn|attention] <summary>
 #
+# <summary> is one line (newlines become spaces). The stored records keep up to 1000
+# characters, cut by character, never inside one; readers shorten it only where they
+# draw it. The mail to a project's central agent keeps 400 (cc-mail's limit) and ends
+# with a pointer to the stored record when the report was longer.
+#
 # Targets:
 #   worktrees | qa | review | tickets | epics | projects | todos | email | cloud | calendar | grok | central
 #       → appended to Command Center's agent feed (~/.config/command-center/agents.jsonl);
@@ -49,7 +54,15 @@ cc_cfg() { # cc_cfg <jq path> <default>
 FEED_DIR="$CC_CONFIG_DIR"
 FEED="$FEED_DIR/agents.jsonl"
 PROJ_DIR="${CC_PROJECTS_DIR:-$(cc_cfg .dirs.projects "$HOME/projects")}"
-TEXT_MAX=160
+# Characters kept in the stored records (the project inbox, the agent feed). Readers
+# shorten it only where they draw it; src/data/reportText.ts has the same number.
+# `cc-project report` reads this line to tell how much of a report is kept.
+TEXT_MAX=1000
+# cc-mail cuts a message at 400 characters: a longer report is mailed cut, with a
+# pointer to the stored record, instead of being cut silently inside cc-mail.
+MAIL_MAX=400
+# The confirmation line shows at most this much of the report.
+ECHO_MAX=160
 
 TARGET=""
 SEVERITY="info"
@@ -92,14 +105,32 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-SUMMARY="$(printf '%s' "$SUMMARY" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[[:space:]][[:space:]]*/ /g')"
+SUMMARY="$(printf '%s' "$SUMMARY" | tr '\n\r' '  ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[[:space:]][[:space:]]*/ /g')"
 if [ -z "$SUMMARY" ]; then
   usage
   exit 0
 fi
+CUT_NOTE=""
+# ${#SUMMARY} counts bytes in a C locale (never fewer than characters), so this test only
+# sends long text to jq, which counts and cuts by character whatever the locale is: a
+# cut can never split an emoji or another multi-byte character.
 if [ "${#SUMMARY}" -gt "$TEXT_MAX" ]; then
-  SUMMARY="${SUMMARY:0:$TEXT_MAX}"
+  ORIG_LEN="$(printf '%s' "$SUMMARY" | jq -Rrs 'length' 2>/dev/null || echo "${#SUMMARY}")"
+  if [ "${ORIG_LEN:-0}" -gt "$TEXT_MAX" ]; then
+    CUT="$(printf '%s' "$SUMMARY" | jq -Rrs --argjson max "$TEXT_MAX" '.[0:$max] | sub("\\s+$"; "")' 2>/dev/null)" || CUT=""
+    SUMMARY="${CUT:-${SUMMARY:0:$TEXT_MAX}}"
+    CUT_NOTE=" [cut from $ORIG_LEN characters]"
+  fi
 fi
+
+# shown <text>: the text for the confirmation line — all of it when short, else its
+# start and its length, so a long report does not fill the agent's screen again.
+shown() {
+  if [ "${#1}" -le "$ECHO_MAX" ]; then printf '%s' "$1"; return; fi
+  printf '%s' "$1" | jq -Rrs --argjson max "$ECHO_MAX" \
+    'if length <= $max then . else (.[0:($max - 1)] | sub("\\s+$"; "")) + "… (\(length) characters)" end' 2>/dev/null \
+    || printf '%s…' "${1:0:$((ECHO_MAX - 1))}"
+}
 
 case "$SEVERITY" in
   info|warn|attention) ;;
@@ -172,8 +203,22 @@ cc_mail() {
   [ -n "$bin" ] || { [ -x "$HOME/.local/bin/cc-mail" ] && bin="$HOME/.local/bin/cc-mail"; }
   [ -n "$bin" ] || { [ -x "$(dirname "$0")/../cc-mail/cc-mail" ] && bin="$(dirname "$0")/../cc-mail/cc-mail"; }
   [ -n "$bin" ] || return 1
-  "$bin" "$@"
+  # cc-mail counts and cuts by byte unless its locale is UTF-8; a shell with no UTF-8
+  # locale (LANG unset) must not make it split a character or drop the pointer.
+  if [ -n "$UTF8_LOCALE" ]; then LC_ALL="$UTF8_LOCALE" "$bin" "$@"; else "$bin" "$@"; fi
 }
+UTF8_LOCALE=""
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+  *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;;
+  *) LOCALES="$(locale -a 2>/dev/null || true)"
+     for l in en_US.UTF-8 en_US.utf8 C.UTF-8 C.utf8; do
+       case "
+$LOCALES
+" in *"
+$l
+"*) UTF8_LOCALE="$l"; break ;; esac
+     done ;;
+esac
 
 # Mark the caller's tab (and its project tab) in the tmux status line when the
 # report needs Daniel. Window marks clear themselves when he looks.
@@ -199,6 +244,18 @@ if [ "${TARGET#project:}" != "$TARGET" ]; then
   LINE="$(jq -nc --arg from "$FROM" --arg severity "$SEVERITY" --arg text "$SUMMARY" --arg dir "$DIR" \
     '{ts: (now | todate), from: $from, severity: $severity, text: $text, dir: $dir}' 2>/dev/null)" || exit 0
   [ -n "$LINE" ] && printf '%s\n' "$LINE" >> "$PDIR/.cc/inbox.jsonl"
+  # The mail carries what cc-mail will not cut (it keeps 400 characters). A longer report
+  # ends with a pointer to its line in the project inbox, which keeps all of it.
+  MAIL_TEXT="$SUMMARY"
+  if [ "${#SUMMARY}" -gt "$MAIL_MAX" ]; then
+    REPORT_TS="$(printf '%s' "$LINE" | jq -r '.ts' 2>/dev/null)"
+    MAIL_TEXT="$(jq -nr --arg t "$SUMMARY" --arg ts "$REPORT_TS" --argjson max "$MAIL_MAX" '
+      if ($t | length) <= $max then $t
+      else "… (cut; full text: grep -F \($ts) .cc/inbox.jsonl)" as $p
+        | ($t[0:($max - ($p | length))] | sub("\\s+$"; "")) + $p
+      end' 2>/dev/null)" || MAIL_TEXT=""
+    MAIL_TEXT="${MAIL_TEXT:-${SUMMARY:0:$MAIL_MAX}}"
+  fi
   if [ -f "$PDIR/.cc/inbox.jsonl" ] && [ "$(wc -l < "$PDIR/.cc/inbox.jsonl" 2>/dev/null || echo 0)" -gt 2000 ]; then
     tail -n 1000 "$PDIR/.cc/inbox.jsonl" > "$PDIR/.cc/inbox.tmp" 2>/dev/null && mv "$PDIR/.cc/inbox.tmp" "$PDIR/.cc/inbox.jsonl"
   fi
@@ -209,12 +266,16 @@ if [ "${TARGET#project:}" != "$TARGET" ]; then
   SESSION="$(session_name "$NAME")"
   PANE="$(tmux show-option -wqv -t "=$SESSION:central" @agent_pane 2>/dev/null || true)"
   if [ -n "$PANE" ]; then
-    RESULT="$(cc_mail send --pane "$PANE" --from "$FROM" --severity "$SEVERITY" "$SUMMARY" 2>&1)"
+    RESULT="$(cc_mail send --pane "$PANE" --from "$FROM" --severity "$SEVERITY" "$MAIL_TEXT" 2>&1)"
   else
-    RESULT="$(cc_mail send --dir "$PDIR" --from "$FROM" --severity "$SEVERITY" "$SUMMARY" 2>&1)"
+    RESULT="$(cc_mail send --dir "$PDIR" --from "$FROM" --severity "$SEVERITY" "$MAIL_TEXT" 2>&1)"
   fi
   [ -n "$RESULT" ] || RESULT="saved to .cc/inbox.jsonl only (cc-mail not installed)"
-  echo "reported to project $NAME ($SEVERITY) from $FROM: $SUMMARY — ${RESULT#*— }"
+  # cc-mail answers "<what happened to the text>: <text> — <what happened>". Strip up to
+  # the text itself, not up to the first "— ", which may be inside the report.
+  TAIL="${RESULT#*"$MAIL_TEXT — "}"
+  [ "$TAIL" != "$RESULT" ] || TAIL="${RESULT#*— }"
+  echo "reported to project $NAME ($SEVERITY) from $FROM: $(shown "$SUMMARY")$CUT_NOTE — $TAIL"
   exit 0
 fi
 
@@ -247,5 +308,5 @@ if [ -f "$FEED" ] && [ "$(wc -l < "$FEED" 2>/dev/null || echo 0)" -gt 4000 ]; th
   tail -n 2000 "$FEED" > "$FEED.tmp" 2>/dev/null && mv "$FEED.tmp" "$FEED"
 fi
 
-echo "reported to $TARGET ($SEVERITY): $SUMMARY"
+echo "reported to $TARGET ($SEVERITY): $(shown "$SUMMARY")$CUT_NOTE"
 exit 0

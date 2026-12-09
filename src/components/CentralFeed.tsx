@@ -44,6 +44,17 @@ function age(iso: string | undefined, now: number): string {
   return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`
 }
 
+/** A report drawn in this feed takes at most this many lines; cc-inbox has the whole text. */
+const REPORT_LINES_MAX = 3
+
+/** The first `max` lines, with the last one ending in an ellipsis when something was left out. */
+function clampLines(lines: string[], max: number, width: number): string[] {
+  if (lines.length <= max) return lines
+  const last = lines[max - 1]
+  const room = Math.max(1, width - 1)
+  return [...lines.slice(0, max - 1), `${last.length > room ? last.slice(0, room) : last}…`]
+}
+
 /**
  * Tab 1 when the central manager runs as cursor-cli in a tmux pane: the
  * stream of reports addressed to central (every severity — only warn and
@@ -87,7 +98,7 @@ export function CentralFeed({
     const color = seen ? C.seen : r.severity === "attention" ? C.red : r.severity === "warn" ? C.yellow : C.value
     const head = `${formatClock(r.ts)} ${mark}${r.from}: `
     const indent = 9 // under "HH:MM !! "
-    const lines = wrap(head + r.summary, textWidth - indent)
+    const lines = clampLines(wrap(head + r.summary, textWidth - indent), REPORT_LINES_MAX, textWidth - indent)
     lines.forEach((line, j) => all.push({ text: j === 0 ? line : `${" ".repeat(indent)}${line}`, color }))
   })
 

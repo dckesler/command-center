@@ -13,11 +13,11 @@ When this runs in a Command Center window (`<repo>_qa_<branch>` worktree, window
 
 - **Cloud ID** (do not look up): `3be885af-99d6-4514-939e-3c99560b10eb`
 - **Daniel Kesler** — account ID: `712020:1a6dc1ec-48ca-40bf-81ad-3cc54adc8642`, email: `dkesler@digi.com`. Do NOT call `atlassianUserInfo`.
-- **Test Lead** (Jira Key Details) — field ID `customfield_11800` (user picker). Set to Daniel when a QA session starts.
+- **Test Lead** (Jira Key Details) — field ID `customfield_11800` (user picker). Set to Daniel when a QA session starts (`cc-jira qa-start <KEY>`).
 
 ## Tool Names
 
-This skill refers to MCP tools by short name (e.g. `getJiraIssue`, `addCommentToJiraIssue`). Some runtimes expose them under a longer qualified name (e.g. `mcp__claude_ai_Atlassian__getJiraIssue`, loaded via ToolSearch). Resolve and load the qualified form if needed.
+This skill reads the ticket with `cc-ticket` (Step 1) and refers to MCP tools by short name (e.g. `getJiraIssue` in the fallback, `addCommentToJiraIssue`). Some runtimes expose them under a longer qualified name (e.g. `mcp__claude_ai_Atlassian__getJiraIssue`, loaded via ToolSearch). Resolve and load the qualified form if needed.
 
 ## Input
 
@@ -30,26 +30,43 @@ Argument: a ticket key (e.g. `LW-17189`) or a branch name containing one.
 
 ### Step 1: Fetch the ticket
 
-Call `getJiraIssue` with the cloud ID and extracted key, requesting fields `["summary", "description", "status", "customfield_11800"]` with `responseContentFormat: "markdown"`.
+```bash
+cc-ticket context <KEY> --only ticket --full
+```
+
+It reads the ticket with GET requests only (no Jira write) and prints the ticket part: `<KEY>  <type>  <summary>` and URL, `status`, `assignee`, `sprint`, `test lead` (the `customfield_11800` Test Lead, which Step 2 reads), `labels`, and the description's **QA Steps** block as markdown (`[qa steps]`; `QA Testing Steps` and `Test Cases` count as the same section), with the Acceptance Criteria block above it. `--full` keeps long blocks whole: Step 3 displays the QA steps exactly as written, so they must never be cut.
 
 Show the ticket summary so the tester can confirm it's the right one.
+
+If `cc-ticket` is missing or its ticket part prints `FAILED` (it exits non-zero; `3` credentials not set, `4` no such ticket, `5` refused, `1` Jira unreachable), do the old step: call `getJiraIssue` with the cloud ID and extracted key, requesting fields `["summary", "description", "status", "customfield_11800"]` with `responseContentFormat: "markdown"`. Never decode a token from the keychain or from `acli`.
 
 ### Step 2: Set Test Lead to Daniel
 
 When Daniel begins QA, the ticket's **Test Lead** (Key Details) must be Daniel.
 
-1. Read `customfield_11800` from the issue. If Test Lead's `accountId` is already `712020:1a6dc1ec-48ca-40bf-81ad-3cc54adc8642`, skip silently.
-2. Otherwise call `editJiraIssue` with:
-   ```json
-   { "customfield_11800": { "accountId": "712020:1a6dc1ec-48ca-40bf-81ad-3cc54adc8642" } }
-   ```
-3. If the edit fails (field not on screen, permissions, etc.), tell Daniel once in one line and continue the QA session — do not block testing.
+Run:
+
+```bash
+cc-jira qa-start <KEY>
+```
+
+It reads `customfield_11800` and, if Test Lead is empty or someone else, sets it to Daniel; it touches nothing else (`--dry-run` shows the write without making it).
+
+1. When it prints `test lead: already …`, skip silently — say nothing about it.
+2. When it prints `test lead: set to …`, carry on; it is not worth a message.
+3. If it exits non-zero (field not on screen, permissions, no credentials, etc.), tell Daniel once in one line and continue the QA session — do not block testing.
+
+If `cc-jira` is missing, or exits non-zero for a reason other than Jira refusing the edit, set it by hand: read the `test lead:` line of the Step 1 printout (display names; Daniel's reads `Kesler, Daniel`; with the old Step 1 fallback, read `customfield_11800` from the issue); if Test Lead is not Daniel (`accountId` `712020:1a6dc1ec-48ca-40bf-81ad-3cc54adc8642`), call `editJiraIssue` with:
+
+```json
+{ "customfield_11800": { "accountId": "712020:1a6dc1ec-48ca-40bf-81ad-3cc54adc8642" } }
+```
 
 Do **not** change assignee, status, sprint, labels, or description in this step.
 
 ### Step 3: Surface the QA steps
 
-Look for a `## QA Steps` section in the ticket's description. Older tickets may use `## QA Testing Steps` or `## Test Cases` instead — treat those the same.
+Look for a `## QA Steps` section in the ticket's description — the `[qa steps]` block of the Step 1 printout (or `qa steps: not found in the description`). Older tickets may use `## QA Testing Steps` or `## Test Cases` instead — treat those the same (`cc-ticket` already does).
 
 **If QA steps exist in the ticket:** extract and display them exactly as written. Do not reformat or summarize — the tester needs the literal steps.
 
@@ -123,7 +140,7 @@ If MCP tools are not responding, probe `acli` (`acli jira auth status`). If auth
 
 ## Critical Rules
 
-- ALWAYS set Test Lead (`customfield_11800`) to Daniel at session start (Step 2) when Daniel is the tester
+- ALWAYS set Test Lead (`customfield_11800`) to Daniel at session start (Step 2, `cc-jira qa-start`) when Daniel is the tester
 - NEVER transition the ticket status — that is the tester's or /pass-qa's responsibility
 - NEVER change assignee, sprint, or labels during QA (Test Lead only)
 - NEVER update the ticket description
